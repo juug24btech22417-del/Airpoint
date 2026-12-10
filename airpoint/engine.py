@@ -401,19 +401,23 @@ class AirpointEngine:
         head_valid = False
         head_norm: tuple[float, float] | None = None
         head_vel = (0.0, 0.0)
-        if self.settings.head.enabled and result.face is not None:
+        if result.face is not None:
             pose = self.head_estimator.estimate(result.face)
             if pose is not None:
-                head_valid = True
                 dx, dy = self.head_estimator.relative(pose)
+                # Always expose the measured pose: calibration and the rehearsal
+                # need it even while head *control* is switched off. Only the
+                # pointer-moving part below is gated on the setting.
                 out.head_offset = (dx, dy)
-                if self.settings.head.drift_compensation:
-                    drifted = self.drift.update(dx, dy, self.head_estimator.neutral)
-                    self.head_estimator.neutral = drifted
-                if self.settings.head.mode == "absolute":
-                    head_norm = self.head_control.absolute_target(dx, dy)
-                else:
-                    head_vel = self.head_control.relative_velocity(dx, dy)
+                if self.settings.head.enabled:
+                    head_valid = True
+                    if self.settings.head.drift_compensation:
+                        drifted = self.drift.update(dx, dy, self.head_estimator.neutral)
+                        self.head_estimator.neutral = drifted
+                    if self.settings.head.mode == "absolute":
+                        head_norm = self.head_control.absolute_target(dx, dy)
+                    else:
+                        head_vel = self.head_control.relative_velocity(dx, dy)
 
         if result.hands or result.face is not None:
             self._last_seen_at = now
@@ -697,6 +701,17 @@ class AirpointEngine:
             if self.inference is not None:
                 self.inference.config.inference_width = settings.tracking.inference_width
                 self.inference.config.max_fps = settings.performance.max_fps
+            # Left/right labels depend on the camera, so the swap can be toggled
+            # while tracking runs. Drop the identity tracks so the new labels are
+            # not glued to the old ones.
+            live_hands = getattr(self.backend, "hands", None)
+            if live_hands is not None and bool(live_hands.config.swap_handedness) != bool(
+                settings.tracking.swap_handedness
+            ):
+                live_hands.config.swap_handedness = settings.tracking.swap_handedness
+                identity = getattr(self.backend, "identity", None)
+                if identity is not None:
+                    identity.reset()
             if self.db is not None:
                 try:
                     self.db.save_settings(settings)

@@ -46,6 +46,8 @@ NAV_ITEMS = [
     {"id": "settings", "label": "Settings", "icon": "⚙"},
 ]
 
+CALIBRATION_PAGE = 6  # index of "calibration" in NAV_ITEMS
+
 PAGE_FILES = [
     "pages/OverviewPage.qml",
     "pages/TestVerifyPage.qml",
@@ -113,7 +115,10 @@ class Backend(QObject):
         self.db = db
         self.preview = PreviewProvider()
         self.verification = VerificationSession(primary_side=settings.gestures.primary_hand)
-        self.wizard = CalibrationWizard(primary_side=settings.gestures.primary_hand)
+        self.wizard = CalibrationWizard(
+            primary_side=settings.gestures.primary_hand,
+            require_face=settings.tracking.enable_face,
+        )
         self.keyboard = VirtualKeyboard()
         self.keyboard.attach_suggestor(WordSuggestor())
         self._page = 0
@@ -122,6 +127,7 @@ class Backend(QObject):
         self._hud_visible = bool(settings.ui.hud_enabled)
         self._keyboard_visible = False
         self._test_mode = False
+        self._calibrating = False
         self._revision = 0
         self._report: dict = {}
         self._calibration_applied = False
@@ -161,6 +167,8 @@ class Backend(QObject):
 
     def _set_page(self, value: int) -> None:
         if 0 <= value < len(NAV_ITEMS) and value != self._page:
+            if self._page == CALIBRATION_PAGE and value != CALIBRATION_PAGE:
+                self._end_calibration()
             self._page = value
             self.pageChanged.emit()
 
@@ -182,7 +190,17 @@ class Backend(QObject):
     verificationReport = Property("QVariantMap", _get_verification, notify=verificationChanged)
 
     def _get_calibration(self) -> dict:
-        return self.wizard.as_dict()
+        data = self.wizard.as_dict()
+        snap = self._snapshot
+        # Live evidence for the wizard screen: without these the page could show a
+        # step counter that never moves and give no clue whether hands are seen.
+        data["calibrating"] = bool(self._calibrating)
+        data["state"] = str(snap.get("state", ""))
+        data["left_hand"] = bool(snap.get("left_hand"))
+        data["right_hand"] = bool(snap.get("right_hand"))
+        data["camera_blank"] = bool(snap.get("camera_blank"))
+        data["swap_handedness"] = bool(self.settings.tracking.swap_handedness)
+        return data
 
     calibrationState = Property("QVariantMap", _get_calibration, notify=calibrationChanged)
 
@@ -290,6 +308,10 @@ class Backend(QObject):
         self.snapshotChanged.emit()
         if self._test_mode:
             self.verificationChanged.emit()
+        if self._calibrating:
+            # The wizard is fed from the frame thread; the UI must be told about
+            # that progress or it looks frozen.
+            self.calibrationChanged.emit()
         if self._page == 5:  # gesture studio live detection column
             self.gesturesChanged.emit()
 
@@ -319,6 +341,8 @@ class Backend(QObject):
     @Slot()
     def stopTracking(self) -> None:
         self._test_mode = False
+        self._calibrating = False
+        self.calibrationChanged.emit()
         self.engine.stop()
 
     @Slot()
@@ -333,8 +357,11 @@ class Backend(QObject):
     @Slot()
     def enableInput(self) -> None:
         if self._test_mode:
-            self.showToast("Leave Test & Verify before enabling input.")
-            return
+            if self._calibrating:
+                self._end_calibration()
+            else:
+                self.showToast("Leave Test & Verify before enabling input.")
+                return
         if self.engine.enable_input():
             self.showToast("Airpoint is now controlling the pointer.")
         else:
@@ -387,6 +414,9 @@ class Backend(QObject):
         if section == "ui" and key == "audio_feedback":
             audio.set_enabled(bool(value))
         self.engine.apply_settings(self.settings)
+        if section == "tracking" and key == "swap_handedness":
+            # The calibration screen shows and edits this switch live.
+            self.calibrationChanged.emit()
         camera_keys = {"index", "width", "height", "fps", "mirror", "backend"}
         if section == "camera" and key in camera_keys and self.engine.lifecycle.state.value == "active":
             # Slider drags fire many updates; let the value settle before reopening
@@ -436,6 +466,9 @@ class Backend(QObject):
     def stopTest(self) -> None:
         self._test_mode = False
         self.engine.set_frame_hook(None)
+        if self._calibrating:
+            self._calibrating = False
+            self.calibrationChanged.emit()
         self.verificationChanged.emit()
 
     @Slot()
@@ -471,16 +504,34 @@ class Backend(QObject):
     # ==================================================================
     @Slot()
     def startCalibration(self) -> None:
+        self.engine.disable_input()
         if not self.engine.start(enable_input=False):
-            self.showToast("Start tracking before calibrating.")
+            self.showToast(self.engine.snapshot().get("error") or "Camera could not start.")
             return
-        self.wizard = CalibrationWizard(primary_side=self.settings.gestures.primary_hand)
+        self.wizard = CalibrationWizard(
+            primary_side=self.settings.gestures.primary_hand,
+            require_face=self.settings.tracking.enable_face,
+        )
         self._test_mode = True
+        self._calibrating = True
 
         def hook(frame, out):
             self.wizard.feed(frame, out, frame.processed_at_ms)
 
         self.engine.set_frame_hook(hook)
+        self.calibrationChanged.emit()
+        self.showToast("Calibration started - show your hands to the camera.")
+
+    @Slot()
+    def stopCalibration(self) -> None:
+        self._end_calibration()
+
+    def _end_calibration(self) -> None:
+        if not self._calibrating:
+            return
+        self._calibrating = False
+        self._test_mode = False
+        self.engine.set_frame_hook(None)
         self.calibrationChanged.emit()
 
     @Slot()
@@ -509,6 +560,7 @@ class Backend(QObject):
             self.showToast("No calibration values collected yet.")
             return
         self.engine.apply_calibration(values)
+        self._end_calibration()
         self.settingsChanged.emit()
         self.showToast("Calibration applied and saved.")
 

@@ -131,6 +131,22 @@ def test_keyboard_model_types_characters(qml_app):
     assert backend.keyboardState["text"] == "hi"
 
 
+def test_calibration_state_reports_live_flags(qml_app):
+    _, backend, engine, _ = qml_app
+    state = backend.calibrationState
+    assert state["calibrating"] is False
+    assert state["left_hand"] is False and state["right_hand"] is False
+    assert state["swap_handedness"] is False
+    assert len(state["steps"]) == 12
+
+
+def test_calibration_swap_toggle_reaches_settings(qml_app):
+    _, backend, engine, _ = qml_app
+    backend.setSetting("tracking", "swap_handedness", True)
+    assert engine.settings.tracking.swap_handedness is True
+    assert backend.calibrationState["swap_handedness"] is True
+
+
 def test_verification_report_starts_empty(qml_app):
     _, backend, _, _ = qml_app
     report = backend.verificationReport

@@ -87,8 +87,16 @@ class StepState:
 class CalibrationWizard:
     """Drives the wizard and yields the measured calibration values."""
 
-    def __init__(self, primary_side: str = "Right", steps: list[Step] | None = None) -> None:
+    def __init__(
+        self,
+        primary_side: str = "Right",
+        steps: list[Step] | None = None,
+        require_face: bool = True,
+    ) -> None:
         self.primary_side = "Left" if str(primary_side).lower().startswith("l") else "Right"
+        # Face tracking is optional. When it is off the head steps can never
+        # collect data, so they say so instead of hanging forever.
+        self.require_face = bool(require_face)
         self.steps = steps or STEPS
         self.state: list[StepState] = [StepState(s) for s in self.steps]
         self.index = 0
@@ -155,6 +163,14 @@ class CalibrationWizard:
         self._confidence.append(out.confidence)
         kind = st.step.id
 
+        if kind in (StepKind.HEAD_NEUTRAL, StepKind.HEAD_RANGE) and not self.require_face:
+            st.skipped = True
+            st.message = (
+                "Face tracking is off, so head calibration has nothing to measure. "
+                "Turn on face tracking in Settings to calibrate head control."
+            )
+            return
+
         if kind is StepKind.CAMERA:
             st.elapsed_s = st.step.min_seconds
             if frame is not None:
@@ -166,8 +182,13 @@ class CalibrationWizard:
                 st.message = "Camera delivering frames."
 
         elif kind is StepKind.POSITIONING:
-            inside = primary and (face is not None)
-            st.message = "Both hands and face in frame." if inside else "Move fully into view."
+            inside = primary and (face is not None or not self.require_face)
+            if inside:
+                st.message = "In frame."
+            elif not primary:
+                st.message = "Show your primary hand to the camera."
+            else:
+                st.message = "Move your face into view."
             if inside and st.elapsed_s >= st.step.min_seconds:
                 st.completed = True
 
@@ -306,7 +327,8 @@ class CalibrationWizard:
         return self.next(force=True)
 
     def reset(self) -> None:
-        self.__init__(primary_side=self.primary_side, steps=self.steps)  # type: ignore[misc]
+        self.__init__(primary_side=self.primary_side, steps=self.steps,  # type: ignore[misc]
+                      require_face=self.require_face)
 
     # ------------------------------------------------------------------
     def summary_values(self) -> dict:

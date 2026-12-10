@@ -19,7 +19,7 @@ from airpoint.core.event_bus import EventBus, Topics
 from airpoint.core.types import TrackingResult
 from airpoint.engine import AirpointEngine, EngineDeps
 from airpoint.system.windows_input import RecordingInput
-from tests.synthetic import make_hand, make_result
+from tests.synthetic import make_face, make_hand, make_result
 
 
 def _blank_frames(count: int):
@@ -207,6 +207,54 @@ def test_pause_and_resume_keep_input_disabled(tmp_path):
         assert engine.resume() is True
         assert engine.snapshot()["state"] == "active"
         assert engine.snapshot()["input_enabled"] is False
+    finally:
+        engine.stop()
+        db.close()
+
+
+def test_head_pose_is_measured_while_head_control_is_off(tmp_path):
+    """Calibration and the rehearsal need head angles even when pointer control by
+    head is disabled, otherwise those steps can never complete."""
+
+    class FaceBackend:
+        available = True
+        error = None
+
+        def load(self):
+            return True
+
+        def process(self, rgb, ts):
+            return make_result([], make_face(yaw=4.0, pitch=1.0), int(ts))
+
+        def close(self):
+            pass
+
+    engine, db = _engine(tmp_path, FaceBackend())
+    try:
+        assert engine.settings.head.enabled is False
+        assert engine.start()
+        assert _wait_for(
+            lambda: engine._last_output is not None
+            and engine._last_output.head_offset is not None
+        )
+    finally:
+        engine.stop()
+        db.close()
+
+
+def test_swap_handedness_reaches_a_running_tracker(tmp_path):
+    backend = ScriptedBackend()
+    backend.hands = SimpleNamespace(config=SimpleNamespace(swap_handedness=False))
+    resets: list[int] = []
+    backend.identity = SimpleNamespace(reset=lambda: resets.append(1))
+
+    engine, db = _engine(tmp_path, backend)
+    try:
+        assert engine.start()
+        engine.settings.tracking.swap_handedness = True
+        engine.apply_settings(engine.settings)
+        assert backend.hands.config.swap_handedness is True
+        assert resets, "identity tracks must be dropped when the labels flip"
     finally:
         engine.stop()
         db.close()

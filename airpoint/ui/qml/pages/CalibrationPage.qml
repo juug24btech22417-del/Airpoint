@@ -10,6 +10,9 @@ Flickable {
 
     readonly property var state: backend ? backend.calibrationState : ({})
     readonly property var steps: state.steps ? state.steps : []
+    readonly property var current: (steps.length > 0 && state.index < steps.length)
+        ? steps[state.index] : null
+    readonly property bool running: state.calibrating === true
 
     contentWidth: width
     contentHeight: content.implicitHeight
@@ -27,9 +30,15 @@ Flickable {
 
             ActionButton {
 
-                label: "Start calibration"
-                primary: true
+                label: page.running ? "Restart calibration" : "Start calibration"
+                primary: !page.running
                 onClicked: page.backend.startCalibration()
+            }
+            ActionButton {
+
+                label: "Stop"
+                visible: page.running
+                onClicked: page.backend.stopCalibration()
             }
             ActionButton {
 
@@ -99,21 +108,109 @@ Flickable {
 
                 SectionCard {
 
-                    title: page.steps.length > 0 && page.steps[state.index]
-                        ? page.steps[state.index].title : "Calibration"
+                    title: "Live check"
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.gap
+                        Rectangle {
+                            Layout.preferredWidth: 360
+                            Layout.preferredHeight: 220
+                            radius: Theme.radiusSm
+                            color: "#05070A"
+                            border.color: Theme.stroke
+                            border.width: 1
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                fillMode: Image.PreserveAspectCrop
+                                cache: false
+                                asynchronous: true
+                                source: page.running
+                                    ? "image://airpoint/preview?" + page.backend.previewRevision : ""
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !page.running
+                                text: "Press Start calibration to see the camera"
+                                color: Theme.muted
+                                font.pixelSize: Theme.fontXs
+                            }
+                            Text {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 8
+                                visible: page.running && page.state.camera_blank === true
+                                text: "Camera is sending blank frames - check the lens cover or pick another camera in Settings."
+                                color: Theme.warn
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontXs
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            RowLayout {
+                                spacing: 6
+                                Rectangle {
+                                    width: 10; height: 10; radius: 5
+                                    color: page.state.left_hand ? Theme.good : Theme.cardAlt
+                                }
+                                Text {
+                                    text: "Left hand seen: " + (page.state.left_hand ? "yes" : "no")
+                                    color: page.state.left_hand ? Theme.text : Theme.muted
+                                    font.pixelSize: Theme.fontXs
+                                }
+                            }
+                            RowLayout {
+                                spacing: 6
+                                Rectangle {
+                                    width: 10; height: 10; radius: 5
+                                    color: page.state.right_hand ? Theme.good : Theme.cardAlt
+                                }
+                                Text {
+                                    text: "Right hand seen: " + (page.state.right_hand ? "yes" : "no")
+                                    color: page.state.right_hand ? Theme.text : Theme.muted
+                                    font.pixelSize: Theme.fontXs
+                                }
+                            }
+                            ToggleRow {
+                                Layout.fillWidth: true
+                                label: "Swap left / right hand"
+                                description: "If Airpoint calls your right hand left, turn this on. The correct label depends on how your camera mirrors the image."
+                                checked: page.state.swap_handedness === true
+                                onToggled: (v) => page.backend.setSetting("tracking", "swap_handedness", v)
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: page.running
+                                    ? "Tracking state: " + (page.state.state || "unknown")
+                                    : "Tracking is not running."
+                                color: Theme.muted
+                                font.pixelSize: Theme.fontXs
+                            }
+                        }
+                    }
+                }
+
+                SectionCard {
+
+                    title: page.current ? page.current.title : "Calibration"
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: page.steps.length > 0 && page.steps[state.index]
-                            ? page.steps[state.index].description : "Press Start calibration."
+                        text: page.current ? page.current.description : "Press Start calibration."
                         color: Theme.text
                         font.pixelSize: Theme.fontSm
                     }
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: page.steps.length > 0 && page.steps[state.index]
-                            ? (page.steps[state.index].message || "Waiting for tracking data...") : ""
+                        text: page.running
+                            ? (page.current && page.current.message ? page.current.message
+                                : "Waiting for tracking data...")
+                            : "Tracking is not running. Press Start calibration."
                         color: Theme.muted
                         font.pixelSize: Theme.fontXs
                     }
@@ -123,8 +220,7 @@ Flickable {
                         radius: 3
                         color: Theme.cardAlt
                         Rectangle {
-                            width: parent.width * (page.steps.length > 0 && page.steps[state.index]
-                                ? page.steps[state.index].progress : 0)
+                            width: parent.width * (page.current ? page.current.progress : 0)
                             height: parent.height
                             radius: 3
                             color: Theme.accent
@@ -136,8 +232,8 @@ Flickable {
 
                             label: "Next"
                             primary: true
-                            enabledControl: page.steps.length > 0 && page.steps[state.index]
-                                && page.steps[state.index].progress >= 1
+                            enabledControl: page.current !== null
+                                && (page.current.completed === true || page.current.skipped === true)
                             onClicked: page.backend.calibrationNext()
                         }
                         ActionButton {

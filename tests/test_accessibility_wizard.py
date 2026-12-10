@@ -143,6 +143,27 @@ def test_positioning_needs_hand_and_face():
     assert w.current.completed
 
 
+def test_head_steps_are_skipped_when_face_tracking_is_off():
+    """Without the face model there is nothing to measure, so the step must say so
+    instead of waiting forever."""
+    w = CalibrationWizard(require_face=False)
+    assert w.go_to(5)
+    w.feed(_tf(face=make_face()), GestureOutput(confidence=0.8, head_offset=(0.0, 0.0)), 1000)
+    assert w.current.skipped
+    assert "Face tracking is off" in w.current.message
+    assert w.current.step.id is StepKind.HEAD_NEUTRAL
+
+
+def test_positioning_only_needs_a_hand_when_face_tracking_is_off():
+    w = CalibrationWizard(require_face=False)
+    w.go_to(1)
+    out = GestureOutput(confidence=0.8)
+    w.feed(_tf([make_hand("Right")]), out, 1000)
+    assert not w.current.completed  # still inside min_seconds
+    w.feed(_tf([make_hand("Right")]), out, 4000)
+    assert w.current.completed
+
+
 def test_range_step_records_region_from_movement():
     w = CalibrationWizard()
     w.go_to(4)
