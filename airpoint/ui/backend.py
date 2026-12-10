@@ -418,6 +418,11 @@ class Backend(QObject):
             # The calibration screen shows and edits this switch live.
             self.calibrationChanged.emit()
         camera_keys = {"index", "width", "height", "fps", "mirror", "backend"}
+        # Enabling a model changes which landmarkers must be loaded, so the
+        # tracking backend has to be rebuilt - a plain settings push is not enough.
+        model_keys = {"enable_face", "enable_hands"}
+        if section == "tracking" and key in model_keys and self.engine.lifecycle.state.value == "active":
+            self._camera_restart_timer.start()
         if section == "camera" and key in camera_keys and self.engine.lifecycle.state.value == "active":
             # Slider drags fire many updates; let the value settle before reopening
             # the device so we do not thrash the camera driver.
@@ -429,7 +434,7 @@ class Backend(QObject):
         self.engine.stop()
         if self.engine.start(enable_input=False):
             self.showToast(
-                "Camera restarted" + (" - press Enable input again." if was_enabled else ".")
+                "Tracking restarted" + (" - press Enable input again." if was_enabled else ".")
             )
         else:
             self.showToast(self.engine.snapshot().get("error") or "Camera could not start.")

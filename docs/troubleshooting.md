@@ -59,6 +59,24 @@ wheels for Python 3.13+; use 3.11 or 3.12 in the venv.
   your hands. Run Calibration → Pinch calibration; it measures your own closed/open ratios.
 - Check the gesture is enabled in Gesture Studio.
 
+## Airpoint calls my right hand "left" (or the other way round)
+
+Left/right labels come from MediaPipe, which assumes a mirrored (selfie) image. Some
+camera drivers already mirror in hardware, so the labels come out flipped. Calibration →
+**Swap left / right hand** corrects it immediately and is saved for every screen. Show
+only one hand while flipping the switch so you can confirm the label it reports.
+
+## Calibration does not move past a step
+
+- The Calibration screen shows the live preview, which hands are seen, and a message for
+  the current step. If it says "Waiting for tracking data", tracking is not producing
+  frames - check the preview and the camera notes above.
+- Head steps need face tracking. With it off they are marked **skipped** with a note;
+  turn it on in Head Control → **Head tracking** (this reloads the face model). Steps that
+  were skipped can be stepped past with **Next** or **Skip step**.
+- A step only completes on real evidence: 12 of 20 frames with both hands, 20 degrees of
+  yaw, two real clicks, and so on. The progress bar and message say what is still missing.
+
 ## Drag keeps releasing
 
 Drag needs `drag_hold_ms` (260 ms default) *and* movement before release. If your hand

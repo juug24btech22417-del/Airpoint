@@ -10,6 +10,7 @@ their head neutral or pinch threshold without redoing everything.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -111,6 +112,9 @@ class CalibrationWizard:
         self._clicks = 0
         self._dragging_seen = False
         self._hand_seq: list[tuple[bool, bool]] = []
+        # feed() runs on the inference thread while the UI reads as_dict(), so a
+        # short lock keeps a half-updated wizard out of the QML layer.
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------
     @property
@@ -122,30 +126,35 @@ class CalibrationWizard:
         return all(s.completed or s.skipped for s in self.state)
 
     def as_dict(self) -> dict:
-        return {
-            "index": self.index,
-            "total": len(self.state),
-            "done": self.done,
-            "steps": [
-                {
-                    "id": s.step.id.value,
-                    "title": s.step.title,
-                    "description": s.step.description,
-                    "required": s.step.required,
-                    "completed": s.completed,
-                    "skipped": s.skipped,
-                    "progress": round(s.progress, 2),
-                    "message": s.message,
-                    "active": i == self.index,
-                }
-                for i, s in enumerate(self.state)
-            ],
-            "values": self.summary_values(),
-        }
+        with self._lock:
+            return {
+                "index": self.index,
+                "total": len(self.state),
+                "done": self.done,
+                "steps": [
+                    {
+                        "id": s.step.id.value,
+                        "title": s.step.title,
+                        "description": s.step.description,
+                        "required": s.step.required,
+                        "completed": s.completed,
+                        "skipped": s.skipped,
+                        "progress": round(s.progress, 2),
+                        "message": s.message,
+                        "active": i == self.index,
+                    }
+                    for i, s in enumerate(self.state)
+                ],
+                "values": self.summary_values(),
+            }
 
     # ------------------------------------------------------------------
     def feed(self, frame: TrackingFrame | None, out: GestureOutput, t_ms: float) -> None:
         """Feed one processed frame into the active step's collector."""
+        with self._lock:
+            self._feed_locked(frame, out, t_ms)
+
+    def _feed_locked(self, frame: TrackingFrame | None, out: GestureOutput, t_ms: float) -> None:
         st = self.current
         if st.completed or st.skipped or st.step.id is StepKind.SUMMARY:
             return
@@ -303,7 +312,9 @@ class CalibrationWizard:
     # ------------------------------------------------------------------
     def next(self, force: bool = False) -> bool:
         st = self.current
-        if not st.completed and not force and st.step.required:
+        # A step that was auto-skipped (for example head steps when face tracking
+        # is off) may be stepped past; it never collected evidence to complete.
+        if not st.completed and not st.skipped and not force and st.step.required:
             return False
         if self.index < len(self.state) - 1:
             self.index += 1
@@ -332,7 +343,8 @@ class CalibrationWizard:
 
     # ------------------------------------------------------------------
     def summary_values(self) -> dict:
-        return dict(self.values)
+        with self._lock:
+            return dict(self.values)
 
     def final_report(self) -> dict:
         completed = sum(1 for s in self.state if s.completed)

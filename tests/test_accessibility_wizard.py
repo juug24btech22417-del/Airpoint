@@ -152,6 +152,8 @@ def test_head_steps_are_skipped_when_face_tracking_is_off():
     assert w.current.skipped
     assert "Face tracking is off" in w.current.message
     assert w.current.step.id is StepKind.HEAD_NEUTRAL
+    assert w.next() is True  # the UI's Next button must be able to move on
+    assert w.current.step.id is StepKind.HEAD_RANGE
 
 
 def test_positioning_only_needs_a_hand_when_face_tracking_is_off():

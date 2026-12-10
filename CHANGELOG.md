@@ -4,6 +4,29 @@ All notable changes to Airpoint are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **Calibration screen looked frozen.** The wizard was fed from the inference thread but
+  never told the UI, so "Start calibration" appeared to do nothing. The screen now shows
+  the live camera preview, which hands are currently seen, the tracking state, and step
+  progress that updates as real evidence arrives.
+- **Calibration steps that could never complete.** Positioning demanded a face even with
+  face tracking off, and the head steps needed head *control* to be enabled. Head angles
+  are now measured whenever a face is visible, and head steps are marked skipped (with an
+  explanation) when face tracking is off.
+- **Left and right hands swapped on some cameras.** Whether MediaPipe's mirrored-image
+  assumption holds depends on the camera driver. There is now a "Swap left / right hand"
+  switch on the Calibration screen that applies immediately, without restarting tracking.
+- **Next button after a skipped step** now advances instead of refusing.
+
+### Added
+
+- `stopCalibration` slot and a Stop button; leaving the Calibration page ends the wizard
+  session so Enable input is not blocked afterwards.
+- Wizard state is guarded by a lock because it is written from the inference thread.
+
 ## [1.0.0] — 2026-12-09
 
 First release.
