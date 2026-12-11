@@ -166,9 +166,9 @@ Flickable {
             SliderRow {
 
                 label: "Double-click window"
-                description: "Two pinches closer than this count as a double click."
+                description: "Two pinches closer than this are a double click. Keep it at or below Windows' own double-click time (500 ms by default)."
                 from: 450; to: 1000; stepSize: 10
-                value: page.gestures.double_click_ms || 700
+                value: page.gestures.double_click_ms || 500
                 suffix: " ms"
                 onEdited: (v) => page.backend.setSetting("gestures", "double_click_ms", v)
             }

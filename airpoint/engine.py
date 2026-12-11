@@ -593,7 +593,10 @@ class AirpointEngine:
             return
         if action in ("left_click", "right_click", "double_click"):
             button = {"left_click": "left", "right_click": "right", "double_click": "left"}[action]
-            count = 2 if action == "double_click" else 1
+            # The first click of the pair was injected when it happened. Windows
+            # pairs two clicks inside its DoubleClickTime by itself, so this one
+            # is a single click: injecting a double here would give three clicks.
+            count = 1
             if self.executor.click(button, count):
                 from airpoint.accessibility import audio
 

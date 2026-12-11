@@ -157,8 +157,8 @@ class GestureRecognizer:
         self.click.tap_max_ms = 320.0
         # Floored for saved settings: 420 ms cannot fit two confirmed pinch
         # cycles, so every double click was reported as two single clicks.
-        if float(g.double_click_ms) < 650.0:
-            g.double_click_ms = 650.0
+        if float(g.double_click_ms) < 450.0:
+            g.double_click_ms = 500.0
         self.click.double_click_ms = float(g.double_click_ms)
         self.click.drag_hold_ms = max(220.0, float(g.drag_hold_ms))
         # Floor the drag distance: saved settings from before this fix carry 0.018,

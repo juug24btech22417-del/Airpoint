@@ -7,6 +7,24 @@ semantic versioning.
 ## [Unreleased]
 
 ### Fixed
+- **Right-click (thumb + middle) never fired.** The threshold was 0.28 palm units, but
+  a real thumb touches the *pad* of the middle finger, never its tip landmark, so the
+  reported gap sits at 0.30-0.45 and the pose was always just outside the band. The
+  middle pinch band is now 0.45/0.65 (clamped to 0.50), and saved installs that still
+  carry the old 0.28/0.46 defaults are widened automatically.
+- **Double-click never fired, and would have triple-clicked if it had.** The window was
+  420 ms measured release-to-release, but confirming a release alone takes ~100 ms, so
+  a real double pinch landed at ~500 ms and was reported as two single clicks. The
+  window is now 500 ms (matching Windows' own DoubleClickTime) and the second click of
+  the pair is injected as a single click, so Windows pairs the two instead of receiving
+  a third.
+- **Clicks still landed a few pixels off, and the pointer nudged down as you pinched.**
+  The press pin was fed through the smoother, so the pointer glided from where the user
+  was aiming onto the raw fingertip - a few pixels in the direction the hand was
+  travelling. A press now freezes the pointer exactly where it is drawn and the click
+  is injected at that pixel; prediction stays off while held.
+- **Practice only had a ten-row list, so two-finger scrolling was hard to verify.** The
+  list now holds 100 rows with a position indicator, and a wheel tick moves it 56 px.
 - **Clicks and drags drifted diagonally away from the target.** A press was
   anchored on the *palm centre* while the pointer was drawn at the index fingertip,
   so the moment a pinch started the pointer jumped down and sideways, the click was

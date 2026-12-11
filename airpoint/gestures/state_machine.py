@@ -171,7 +171,7 @@ class ClickIntent:
     # Measured release-to-release. Confirming the release takes ~100 ms on its
     # own, so a 420 ms window turned almost every real double pinch into two
     # separate clicks.
-    double_click_ms: float = 700.0
+    double_click_ms: float = 500.0
     drag_hold_ms: float = 300.0
     # Normalized image units of travel while pinched. Small values turned every
     # click into a drag, because holding a pinch already moves the palm a couple

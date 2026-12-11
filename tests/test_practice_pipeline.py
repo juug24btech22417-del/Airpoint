@@ -206,13 +206,17 @@ def test_right_click_survives_a_thumb_on_the_middle_finger_pad(backend):
 
 
 def test_double_pinch_at_a_human_speed_double_clicks(backend):
-    """Two pinches half a second apart are a double click, not two singles."""
+    """Two quick pinches are reported as one single click plus one double.
+
+    The first click was already injected when it happened, so the double is the
+    *second* click of the pair (Windows pairs the two); a second double-click
+    injection would give three clicks.
+    """
     pinch = make_hand("Right", extended=("index",), pinch_index=0.10)
     open_hand = make_hand("Right", extended=("index",), pinch_index=0.9)
-    hands = [pinch] * 6 + [open_hand] * 8 + [pinch] * 6 + [open_hand] * 8
+    hands = [pinch] * 4 + [open_hand] * 6 + [pinch] * 4 + [open_hand] * 6
     actions = [e[0] for e in _practice(backend, hands)]
-    assert actions.count("double") == 1, actions
-    assert "left" not in actions, actions
+    assert actions == ["left", "double"], actions
 
 
 def test_two_finger_motion_scrolls(backend):

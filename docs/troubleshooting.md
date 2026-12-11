@@ -137,19 +137,27 @@ right-click and scroll the recogniser really produced, newest last.
   you pinch and fall when you open. If it never rises, the pinch is not being detected -
   re-run the Pinch calibration.
 - **Right-click does nothing.** Watch **middle pinch %** while pinching thumb + middle;
-  if it stays low, the middle finger is not being seen as pinched. Keep the middle finger
-  more extended and pinch closer to the tip.
+  if it stays low, the middle fingertip has not come near the thumb. Let the middle
+  finger curl so its tip meets the thumb pad - you do not need to touch the very tip,
+  the detector allows about 4 cm between the two landmarks. A right-click fires once,
+  on the press, so a single pinch is enough.
+- **Double-click does nothing.** The two pinches must be released within about half a
+  second of each other (the **Double-click window** in Hand Control, 500 ms by default).
+  Two slow, deliberate clicks stay two single clicks, which is also what Windows does.
 - **The dragged window will not stop.** It drops when the drag ends: open your fingers,
   or take your hand out of the frame. If the window still follows the pointer, stop and
   restart Practice.
 - **Scrolling does nothing.** Raise index + middle, keep the other fingers folded, and
   move the hand up or down; the list needs about 4% of the camera frame per wheel tick.
+  The practice list holds 100 rows and its scroll bar shows where in the list you are,
+  so a few ticks are clearly visible.
 - **Everything is a drag.** Dragging needs the pinch held while the hand travels ~5% of
   the frame; smaller movements stay clicks.
-- **The click lands next to the bubble.** The pointer freezes at the point you aimed at
-  for the whole press, and the click is sent there, so pinch with the fingertip on the
-  circle. If it lands consistently off in the same direction, run Calibration (Range) -
-  the pointer maps the calibrated region to the screen.
+- **The click lands next to the bubble.** A press freezes the pointer exactly where it
+  is drawn - it does not glide onto the raw fingertip any more - and the click is sent at
+  that pixel, so pinch with the pointer circle on the target. If it lands consistently
+  off in the same direction, run Calibration (Range): the pointer maps the calibrated
+  region to the screen.
 
 ## Practice feels jerky, or a control does not react
 

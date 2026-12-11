@@ -122,7 +122,10 @@ class GestureSettings(_Serialisable):
     click_min_press_ms: float = 90.0     # shorter presses are noise, never clicks
     drag_hold_ms: float = 300.0
     drag_min_distance: float = 0.05
-    double_click_ms: float = 700.0
+    # Release-to-release. Windows only pairs two injected clicks into a double
+    # click inside its own DoubleClickTime (500 ms by default), so going far
+    # above that would report a double the system does not perform.
+    double_click_ms: float = 500.0
     scroll_gain: float = 6.0
     scroll_axis_lock: float = 1.3
     swipe_threshold: float = 0.13
