@@ -18,8 +18,15 @@ RowLayout {
 
     ColumnLayout {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         spacing: 2
-        Text { text: row.label; color: Theme.text; font.pixelSize: Theme.fontSm }
+        Text {
+            text: row.label
+            color: Theme.text
+            font.pixelSize: Theme.fontSm
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+        }
         Text {
             text: row.description
             color: Theme.muted
@@ -31,18 +38,20 @@ RowLayout {
     }
 
     Switch {
+        id: control
         checked: row.checked
         enabled: row.enabledControl
         Layout.alignment: Qt.AlignVCenter
+        Layout.preferredWidth: 40
         onToggled: row.toggled(checked)
         indicator: Rectangle {
             implicitWidth: 40
             implicitHeight: 22
             radius: 11
-            color: parent.checked ? Theme.accent : Theme.cardAlt
+            color: control.checked ? Theme.accent : Theme.cardAlt
             border.color: Theme.stroke
             Rectangle {
-                x: parent.checked ? parent.width - width - 3 : 3
+                x: control.checked ? parent.width - width - 3 : 3
                 y: 3
                 width: 16
                 height: 16

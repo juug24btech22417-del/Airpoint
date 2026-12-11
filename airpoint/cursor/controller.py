@@ -80,11 +80,14 @@ class CursorController:
         owner: CursorOwner = CursorOwner.HAND,
         monitor_index: int | None = None,
         screen_space: bool = False,
+        predict: bool = True,
     ) -> CursorTarget | None:
         """Advance the cursor from a normalized camera position.
 
         ``screen_space`` marks the input as an already-normalized 0..1 screen
-        position (head control) instead of a camera-space point.
+        position (head control) instead of a camera-space point. ``predict=False``
+        suppresses the velocity lead, which is what a pinned pointer needs: while
+        a click is being pressed the pointer must sit exactly on the aim point.
         """
         if position is None or not move:
             self._prev_norm = position
@@ -106,7 +109,7 @@ class CursorController:
         # Prediction: bounded lead based on recent velocity, never more than 40 ms
         # and never more than a small fraction of the screen, so it cannot cause
         # overshoot on deliberate stops.
-        if s.prediction_ms > 0 and self._px_velocity != (0.0, 0.0):
+        if predict and s.prediction_ms > 0 and self._px_velocity != (0.0, 0.0):
             lead = min(max(0.0, s.prediction_ms), 40.0) / 1000.0
             bx = self.mapper.bounds_for(monitor_index)
             fx += clamp(self._px_velocity[0] * lead, -bx.width * 0.04, bx.width * 0.04)

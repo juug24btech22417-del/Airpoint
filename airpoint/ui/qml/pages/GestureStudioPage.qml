@@ -56,20 +56,26 @@ Flickable {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: 1
                         Text {
                             text: modelData.label
                             color: Theme.text
                             font.pixelSize: Theme.fontSm
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
                         }
                         Text {
                             text: modelData.id + " · " + modelData.category + " · " + modelData.hand
                             color: Theme.muted
                             font.pixelSize: 10
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
                         }
                     }
                     ComboBox {
-                        Layout.preferredWidth: 190
+                        Layout.preferredWidth: 170
+                        Layout.minimumWidth: 104
                         model: page.library.map(function (a) { return a.label })
                         currentIndex: page.actionIndex(modelData.actionKey)
                         onActivated: (index) => page.backend.gestureSetAction(

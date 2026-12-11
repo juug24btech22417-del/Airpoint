@@ -141,16 +141,16 @@ Flickable {
             SliderRow {
 
                 label: "Pinch close threshold"
-                description: "Ratio of thumb-index gap to palm size that counts as closed."
-                from: 0.10; to: 0.40; stepSize: 0.01
+                description: "Ratio of thumb-index gap to palm size that counts as closed. Kept at or below 0.34 so a resting hand cannot click."
+                from: 0.06; to: 0.34; stepSize: 0.01
                 value: page.gestures.pinch_close || 0.30
                 onEdited: (v) => page.backend.setSetting("gestures", "pinch_close", v)
             }
             SliderRow {
 
                 label: "Pinch release threshold"
-                description: "Must rise above this to release (prevents double clicks)."
-                from: 0.30; to: 0.90; stepSize: 0.01
+                description: "Must rise above this to release (prevents double clicks). At least 0.12 above the close threshold."
+                from: 0.30; to: 0.80; stepSize: 0.01
                 value: page.gestures.pinch_open || 0.48
                 onEdited: (v) => page.backend.setSetting("gestures", "pinch_open", v)
             }

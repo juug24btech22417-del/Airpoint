@@ -30,6 +30,24 @@ Settings → Camera. A virtual camera that is not producing video looks identica
 **MediaPipe import error** — check `python -c "import mediapipe"`. MediaPipe has no
 wheels for Python 3.13+; use 3.11 or 3.12 in the venv.
 
+## The camera does not turn on
+
+Airpoint tries several Windows capture backends (Media Foundation, then DirectShow,
+any) and time-boxes each attempt, so a driver that hangs can no longer freeze the
+camera. If no backend answers, a red banner names the problem instead of the page
+sitting silently on "Camera idle":
+
+- **"Another app may be using it"** — close Teams/Zoom/OBS/Camera, or unplug and
+  replug the webcam. Airpoint keeps retrying every few seconds and says
+  "Camera connected" when it succeeds, so you do not need to restart it.
+- **"Windows camera privacy may be blocking desktop apps"** — Settings → Privacy →
+  Camera → turn on *Let desktop apps access your camera*.
+- **Wrong device** — Settings → Camera → Index: try 1, then 2. A laptop with an
+  external webcam often has the external one at 0 and the built-in at 1.
+- **Still nothing** — check the log (`%LOCALAPPDATA%\Airpoint\airpoint.log`) for
+  `camera 0 could not be opened with any backend`; it lists what each backend
+  reported. The same text appears in the banner.
+
 ## Tracking is jittery or loses the hands
 
 - Add light in front of you, not behind. Backlight is the most common cause.
@@ -45,6 +63,18 @@ wheels for Python 3.13+; use 3.11 or 3.12 in the venv.
 - Check **Performance**: if inference is > 35 ms, switch to Eco or reduce inference width.
 - Use Absolute mode for direct pointing; Relative mode always has a little inertia.
 
+## The pointer clicks while I am only hovering
+
+Airpoint now requires a pinch to stay closed for several frames and a click press to last
+at least 90 ms, so single-frame jitter cannot click. If it still happens:
+
+- Open **Practice** and hover without pinching. If the left-click counter rises, open
+  Hand Control and lower **Pinch close threshold** (it must stay at or below 0.34).
+- Re-run Calibration → **Pinch calibration**. It now requires two real pinches and
+  refuses to finish if your open pose is too close to your closed pose.
+- Check the pinch progress bar on Practice: at rest it should stay near zero.
+- Enable input only after Practice shows zero clicks while hovering.
+
 ## Clicks happen by accident
 
 - Raise **Activation time** and **Pinch close threshold** slightly (Hand Control).
@@ -52,6 +82,12 @@ wheels for Python 3.13+; use 3.11 or 3.12 in the venv.
 - Pinch release threshold too close to the close threshold causes chatter; keep at least
   0.12 apart.
 - Precision mode plus a smaller pinch is usually easier than tightening thresholds.
+
+## Some switches or guide text are cut off
+
+The layout adapts down to the 980x640 minimum window size; if a row still clips, maximise
+the window or use **Appearance → Large text** off. Every page scrolls vertically, and the
+Calibration page stacks its columns when the window is narrow.
 
 ## Clicks do not happen at all
 
@@ -74,14 +110,70 @@ only one hand while flipping the switch so you can confirm the label it reports.
 - Head steps need face tracking. With it off they are marked **skipped** with a note;
   turn it on in Head Control → **Head tracking** (this reloads the face model). Steps that
   were skipped can be stepped past with **Next** or **Skip step**.
-- A step only completes on real evidence: 12 of 20 frames with both hands, 20 degrees of
-  yaw, two real clicks, and so on. The progress bar and message say what is still missing.
+- A step only completes on real evidence, and every step writes what it is still
+  missing into the message line, for example `Range 0.14 x 0.09 - keep sweeping to the
+  corners` or `Closings counted 1/2`. Watch that line; it tells you exactly what to do
+  next. The blue hint under the description is the short version.
+- Pinch calibration follows *your* hand: it uses the tightest pinch it has seen as the
+  reference, so a hand that cannot close below 0.32 still calibrates. If it says the open
+  pose is too close to the closed pose, open your whole hand between pinches.
+- Dwell measures the movement of the pointer inside a short window, so a little natural
+  tremor is fine - let your hand rest completely in place.
+- Each step card shows a live pointer pad: the dot is the real pointer position. Use it
+  for **Cursor reach** (the dot must sweep every corner) and for **Dwell** (rest the dot
+  inside the circle until the bar fills).
+- Steps advance on their own a couple of seconds after they have evidence - the countdown
+  is shown next to the buttons. Press **Next** to go immediately, **Back** to redo a step,
+  or **Skip step** if a step will not complete after a minute. The Ready step always
+  completes, and **Apply values** saves whatever was measured.
+
+## A gesture does nothing in Practice
+
+Check the **Detected events** list in the Live signals card: it shows every click, drag,
+right-click and scroll the recogniser really produced, newest last.
+
+- **Nothing appears when I pinch.** A click fires when the pinch is *released*, so pinch
+  over the target and open your fingers. Watch **Index pinch %**: it should rise while
+  you pinch and fall when you open. If it never rises, the pinch is not being detected -
+  re-run the Pinch calibration.
+- **Right-click does nothing.** Watch **middle pinch %** while pinching thumb + middle;
+  if it stays low, the middle finger is not being seen as pinched. Keep the middle finger
+  more extended and pinch closer to the tip.
+- **The dragged window will not stop.** It drops when the drag ends: open your fingers,
+  or take your hand out of the frame. If the window still follows the pointer, stop and
+  restart Practice.
+- **Scrolling does nothing.** Raise index + middle, keep the other fingers folded, and
+  move the hand up or down; the list needs about 4% of the camera frame per wheel tick.
+- **Everything is a drag.** Dragging needs the pinch held while the hand travels ~5% of
+  the frame; smaller movements stay clicks.
+- **The click lands next to the bubble.** The pointer freezes at the point you aimed at
+  for the whole press, and the click is sent there, so pinch with the fingertip on the
+  circle. If it lands consistently off in the same direction, run Calibration (Range) -
+  the pointer maps the calibrated region to the screen.
+
+## Practice feels jerky, or a control does not react
+
+- The pad cursor runs at ~30 Hz from the real inference thread. If it still stutters, the
+  camera itself is slow: check the FPS tile and Performance → **Frame rate**, and try
+  Eco/Balanced, or lower the camera resolution in Settings.
+- Each control only reacts to the gesture it is for. Hovering must never fill a circle;
+  a left-click needs a thumb + index pinch, the right-click tile a thumb + middle pinch,
+  the double-click tile two quick pinches, the window panel a pinch held while moving,
+  and the list the two-finger gesture.
+- The score card shows which interaction has not been detected yet and what is missing.
 
 ## Drag keeps releasing
 
-Drag needs `drag_hold_ms` (260 ms default) *and* movement before release. If your hand
-drifts while pinching, increase `drag_min_distance` slightly, or raise the release
-threshold so the pinch cannot drop out.
+A drag now survives a dropped detection frame, a single frame that reads as an open
+hand, and the small change in thumb-to-index gap that a wrist turn produces, so a pinch
+that is really held stays held. It ends when you open your fingers clearly (about three
+times the gap you pinched with), when the hand is out of frame for more than a third of
+a second, or when input is released by Pause / the emergency hotkey. If your hand opens
+on its own - for example because it turns edge-on to the camera - re-run Pinch
+calibration so the thresholds match the pose it sees.
+
+A drag also needs `drag_hold_ms` (300 ms default) *and* ~5% of frame travel first;
+anything smaller stays a click.
 
 ## Emergency hotkey does not work
 

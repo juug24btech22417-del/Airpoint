@@ -74,10 +74,18 @@ Or use the helper: `powershell -ExecutionPolicy Bypass -File scripts/setup.ps1`
    scroll, all four secondary swipes, wrist rotation and the secondary pinch. Each row
    turns green only after that gesture was genuinely recognised.
 2. **Calibration**. Run the wizard once: camera, positioning, lighting, hand
-   identification, comfortable range, neutral head pose, head range, pinch, sensitivity,
-   click/drag practice, dwell. Steps wait for real measurements; nothing is estimated.
-3. **Overview → Enable input**. Only now does Airpoint touch the pointer.
-4. **Ctrl + Alt + Esc** stops everything instantly. So does the tray menu, and so does
+   identification, comfortable range, neutral head pose, head range, pinch, cursor reach,
+   click/drag practice, dwell. Steps wait for real measurements; nothing is estimated, and
+   each step prints what it is still missing so you always know what to do next.
+3. **Practice**. Rehearse the pointer *inside* Airpoint before it touches Windows. The
+   page runs the real detector, mapping and smoothing with injection off, at ~30 Hz: your
+   cursor is drawn on the practice pad, five targets turn green only when a real pinch
+   click lands on them, and there are real controls for the other gestures - a window
+   panel you drag and drop, a thumb + middle right-click tile, a double-click tile, and a
+   list you scroll with two fingers. Hover, move, click every target - if merely hovering
+   produces clicks, do not enable input.
+4. **Overview → Enable input**. Only now does Airpoint touch the pointer.
+5. **Ctrl + Alt + Esc** stops everything instantly. So does the tray menu, and so does
    grabbing your physical mouse (it always wins).
 
 Airpoint always starts inactive. It never re-enables input by itself after a pause,
@@ -107,8 +115,8 @@ stall, tracking loss, physical-mouse override, system resume, or emergency stop.
 Destructive actions (Alt+F4) need a second deliberate activation.
 
 **Interface** — PySide6 + QML, dark/light, large text, high contrast, reduced motion.
-Overview, Test & Verify, Hand, Head, Hybrid, Gesture Studio, Calibration, Application
-Profiles, Accessibility, Performance, Settings. Floating HUD (draggable, click-through),
+Overview, Test & Verify, Practice, Hand, Head, Hybrid, Gesture Studio, Calibration,
+Application Profiles, Accessibility, Performance, Settings. Floating HUD (draggable, click-through),
 on-screen gesture keyboard with local suggestions.
 
 **Profiles** — foreground-app detection with defaults for desktop/Explorer, Chrome,

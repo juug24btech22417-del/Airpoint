@@ -260,6 +260,44 @@ def test_swap_handedness_reaches_a_running_tracker(tmp_path):
         db.close()
 
 
+def test_enable_input_arms_a_settle_window_and_resets_gestures(tmp_path):
+    """Enabling must not act on a gesture that was half-detected while off."""
+    rec = RecordingInput()
+    engine, db = _engine(tmp_path, ScriptedBackend("pinch"), rec)
+    try:
+        assert engine.start()
+        assert _wait_for(lambda: engine._last_output is not None)
+        engine._last_output = None
+        gate = engine.guard
+        assert engine.enable_input() is True
+        now = time.monotonic() * 1000.0
+        assert engine._input_arm_at > now
+        before = len(rec.events)
+        from airpoint.core.types import GestureEvent
+        from airpoint.gestures.recognizer import GestureOutput
+
+        out = GestureOutput(events=[
+            GestureEvent("primary_pinch", "fire", "Right", 0.9, action="left_click")
+        ])
+        engine._dispatch(out, now)
+        assert len(rec.events) == before, "no click may be injected during the settle window"
+    finally:
+        engine.stop()
+        db.close()
+
+
+def test_calibration_clamps_a_loose_pinch_threshold(tmp_path):
+    rec = RecordingInput()
+    engine, db = _engine(tmp_path, ScriptedBackend(), rec)
+    try:
+        engine.apply_calibration({"pinch_close": 0.62, "pinch_open": 0.80})
+        assert engine.settings.gestures.pinch_close <= 0.34
+        assert engine.settings.gestures.pinch_open > engine.settings.gestures.pinch_close
+    finally:
+        engine.stop()
+        db.close()
+
+
 def test_calibration_values_are_applied_and_persisted(tmp_path):
     rec = RecordingInput()
     engine, db = _engine(tmp_path, ScriptedBackend(), rec)

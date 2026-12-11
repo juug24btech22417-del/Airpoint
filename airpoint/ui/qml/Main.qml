@@ -17,6 +17,11 @@ Window {
     color: Theme.bg
 
     readonly property var snap: backend ? backend.snapshot : ({})
+    readonly property string errorText: snap && snap.error ? String(snap.error) : ""
+    // A real failure stays on screen until it is fixed or dismissed; a 4 s toast
+    // was too easy to miss and then the app looked like it was doing nothing.
+    property bool errorDismissed: false
+    onErrorTextChanged: errorDismissed = false
 
     RowLayout {
         anchors.fill: parent
@@ -160,6 +165,50 @@ Window {
     VirtualKeyboard {
         backend: root.snap ? backend : null
         visible: backend ? backend.keyboardVisible : false
+    }
+
+    // ---------------- persistent error banner ----------------
+    Rectangle {
+        id: errorBanner
+        objectName: "errorBanner"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 14
+        width: Math.min(parent.width - 120, 820)
+        height: Math.max(42, errorBannerText.implicitHeight + 20)
+        radius: 10
+        color: "#2A1A1C"
+        border.color: Theme.warn
+        border.width: 1
+        visible: root.errorText.length > 0 && !root.errorDismissed
+        z: 40
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 10
+            spacing: 12
+
+            Text {
+                id: errorBannerText
+                Layout.fillWidth: true
+                text: root.errorText
+                color: Theme.text
+                font.pixelSize: Theme.fontSm
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                text: "Dismiss"
+                color: Theme.muted
+                font.pixelSize: Theme.fontXs
+                Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.errorDismissed = true
+                }
+            }
+        }
     }
 
     // ---------------- toast ----------------

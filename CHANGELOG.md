@@ -7,7 +7,102 @@ semantic versioning.
 ## [Unreleased]
 
 ### Fixed
+- **Clicks and drags drifted diagonally away from the target.** A press was
+  anchored on the *palm centre* while the pointer was drawn at the index fingertip,
+  so the moment a pinch started the pointer jumped down and sideways, the click was
+  injected at that wrong point, and it slid back on release. The press, the click and
+  the pointer now share one anchor (the index fingertip, from the first frame of the
+  pinch), the pointer is pinned there for a moment after the release, and the
+  controller no longer adds prediction lead to a pinned pointer. This is why pinches
+  did not pop the practice bubbles.
+- **A drag dropped while the pinch was still held.** Three separate causes: one frame
+  in which the hand was not detected ended the drag (a 320 ms grace now keeps it
+  alive), one noisy frame that read as an open palm ended it (the open-palm channel is
+  now debounced), and the pinch released on a small, relative opening measured against
+  the hardest pinch seen (it now needs a clear, sustained opening three to four times
+  the held gap).
+- **The camera could stop turning on with no explanation.** DirectShow (the only
+  backend Airpoint used to try) can block for minutes inside some webcam drivers, so
+  the capture thread never opened the device, never reported an error and never
+  delivered a frame. Opening is now time-boxed and falls back through Media
+  Foundation, DirectShow and the default backend, remembers the backend that worked,
+  and retries every few seconds when the device is busy, recovering on its own.
+- **Failures were silent.** Camera errors are now plain sentences in a persistent,
+  dismissible banner (plus a toast) instead of internal codes; Test & Verify,
+  Practice and Calibration show "Camera is not running: <reason>" in the preview,
+  unknown gestures, profiles, modes and settings report themselves, and a recovered
+  camera says so instead of leaving a stale error on screen.
+- **Clicks were being turned into drags.** A pinch only had to travel 1.8% of the
+  frame while held for 260 ms to become a drag, which is less than the palm drift of
+  simply holding a pinch, so most deliberate clicks never fired. The drag distance is
+  now 5% of the frame (floored at 4% for saved settings) and a release that did not
+  become a drag always clicks, however long it was held.
+- **A pinch could latch on.** Releasing required the fingers to open past the fixed
+  `open` ratio (0.48), so a hand that relaxed to 0.40 kept the button down and dragged
+  the pointer. Release is now relative to how hard the hand pinched, with a floor at
+  the close threshold so it still releases well before a fully open hand.
+- **Practice drag never ended.** `drag_end` is emitted with phase `end` and the practice
+  tap filtered it out, so the dragged window stuck to the pointer after release. End
+  events are handled, and the page also drops the window if the recogniser ends a drag
+  by itself (hand lost, emergency release).
+- **Two-finger scrolling was far too insensitive** (one wheel tick per 17% of frame
+  travel, and the axis never locked on a slow diagonal sweep). It now ticks per ~4%
+  and locks the axis from accumulated motion, so rehearsing a scroll actually scrolls.
+- **Scroll gestures were reported as `left`** by the action resolver, because the
+  button field of a non-mouse action was used as its identifier.
 
+### Added
+- The pointer now holds still while a pinch is pressed (until it becomes a drag), so
+  the click lands where the user aimed instead of a few pixels off.
+- Practice shows a live list of the events the recogniser produced, plus index and
+  middle pinch percentages, so a gesture that does not fire is visible instead of silent.
+
+### Changed
+- Practice instructions state that a click fires when the pinch is released, which is
+  how the recogniser has always worked.
+
+### Fixed
+
+- **Calibration could never finish on the final "Ready" step.** The summary step waited
+  for tracking evidence it never collects, so it showed "Waiting for tracking data"
+  forever and Apply values stayed unreachable. Reaching the step now completes it and it
+  reports which measurements were collected.
+- **Calibration steps demanded evidence a real hand cannot produce.** Bumped thresholds
+  are gone: hand identification accepts one steady hand (and says two-hand gestures need
+  both), pinch calibration follows the tightest pinch actually measured so a hand that
+  closes at 0.32 still calibrates, dwell measures the movement inside a stillness window
+  instead of resetting on one noisy frame, and range/reach spans are reachable. Each step
+  also shows a written hint, and re-entering a step clears its old samples so stale
+  evidence cannot complete it instantly.
+- **The pointer jittered while the hand was held still.** The cursor anchor flipped
+  between the index tip and the palm centre whenever the "index extended" test flickered,
+  which moved the pointer across a chunk of the screen. A new anchor must now hold for
+  three frames and then glides in over four, so hovering is steady.
+- **Practice looked like a slideshow.** Its cursor was published on the 120 ms telemetry
+  tick with a 60 ms tween on top, so it moved about eight times a second. Practice now
+  publishes at ~30 Hz with no tween, matching the real pointer's smoothness.
+- **The pointer clicked things while the hand only hovered.** A pinch used to become
+  active from a single noisy landmark frame, and click release had no minimum press
+  duration, so jitter at the threshold produced repeated clicks. A pinch now needs two
+  consecutive frames to close and to release, a click needs a press of at least 90 ms,
+  and presses below the confidence floor are ignored. Pinch thresholds are also clamped
+  to a band a resting hand cannot reach (close <= 0.34, gap >= 0.12), so a loose saved or
+  freshly calibrated value can no longer turn ordinary pointing into clicking.
+- **Clicking started the instant input was enabled.** `enable_input` now resets the
+  recogniser, cursor and arbiter, and ignores gesture actions for a 600 ms settle window
+  while the pointer starts moving.
+- **Calibration could "pass" without evidence.** The pinch step accepted any hand motion;
+  it now needs two real closed-then-open pinch cycles and derives the thresholds from
+  the measured closed and open ratios. The sensitivity step recorded a hard-coded gain;
+  it now measures real reach. The dwell step counted frames instead of stillness and
+  reported a fixed 900 ms; it now measures consecutive still frames and the real hold
+  duration.
+- **UI was clipped at smaller window sizes.** Page headers, toggle rows and the
+  calibration/test layouts overflowed to the right, leaving switches and guide text half
+  visible. Headers now reserve space for their buttons and wrap, the calibration layout
+  switches to a single column when narrow, cards and metrics shrink with the window, and
+  rows wrap instead of being cut off. Verified: zero items beyond the page edge at
+  980x640 and 1240x800 on every page.
 - **Calibration screen looked frozen.** The wizard was fed from the inference thread but
   never told the UI, so "Start calibration" appeared to do nothing. The screen now shows
   the live camera preview, which hands are currently seen, the tracking state, and step
@@ -23,6 +118,21 @@ semantic versioning.
 
 ### Added
 
+- **Practice page** — an in-app cursor sandbox. It runs the real detector, mapping and
+  smoothing with input injection off, draws the pointer on a practice pad, and scores
+  left-clicks on targets, right-clicks, double-clicks, misses, drags and scroll ticks
+  taken from the engine's real gesture events. Nothing there can touch another application.
+- **Real controls to rehearse against in Practice**: a draggable window panel that follows
+  the pointer while a drag is held and drops when the pinch opens, a thumb + middle
+  right-click tile that opens a context menu, a double-click tile, and a scrollable list
+  driven by the two-finger gesture. A `practiceEvent` signal forwards each real event to
+  the page, so a control only reacts when the recogniser actually produced that gesture.
+- **Calibration shows a live pointer pad** with the real pointer position, so cursor
+  reach can be checked by sweeping the dot across the pad and dwell has an actual target
+  circle to rest the dot in, with a fill bar for the still-frame count.
+- **Calibration auto-advances** a step shortly after it has real evidence, with a visible
+  countdown ("Advancing in 2.3 s"). Next, Back, Skip or jumping to a step cancels it, and
+  the Ready step never auto-advances.
 - `stopCalibration` slot and a Stop button; leaving the Calibration page ends the wizard
   session so Enable input is not blocked afterwards.
 - Wizard state is guarded by a lock because it is written from the inference thread.

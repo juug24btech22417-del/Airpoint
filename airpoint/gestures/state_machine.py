@@ -169,8 +169,16 @@ class ClickIntent:
 
     tap_max_ms: float = 320.0
     double_click_ms: float = 420.0
-    drag_hold_ms: float = 260.0
-    drag_min_distance: float = 0.018      # normalized image units
+    drag_hold_ms: float = 300.0
+    # Normalized image units of travel while pinched. Small values turned every
+    # click into a drag, because holding a pinch already moves the palm a couple
+    # of percent, so a real click never survived.
+    drag_min_distance: float = 0.05
+    # A real pinch is held for a few frames. Anything shorter is landmark noise
+    # and must never become a click, otherwise a hovering hand clicks by itself.
+    min_press_ms: float = 90.0
+    # Low-confidence frames must not *start* a press; they may still end one.
+    confidence_min: float = 0.45
     _pressed_at: float | None = None
     _press_pos: tuple[float, float] | None = None
     _dragging: bool = False
@@ -182,6 +190,9 @@ class ClickIntent:
     ) -> list[GestureEvent]:
         events: list[GestureEvent] = []
         if pressed and self._pressed_at is None:
+            if confidence < self.confidence_min:
+                # Shaky tracking: ignore the pose instead of acting on it.
+                return events
             self._pressed_at = t_ms
             self._press_pos = pos
             self._dragging = False
@@ -195,10 +206,15 @@ class ClickIntent:
                 events.append(GestureEvent("primary_drag", "start", hand, confidence, action="drag_start"))
         elif not pressed and self._pressed_at is not None:
             duration = t_ms - self._pressed_at
-            moved = self._press_pos is not None and _dist(pos, self._press_pos) >= self.drag_min_distance
-            if self._dragging or (moved and duration >= self.drag_hold_ms):
+            if self._dragging:
                 events.append(GestureEvent("primary_drag", "end", hand, confidence, action="drag_end"))
-            elif duration <= self.tap_max_ms:
+            elif duration < self.min_press_ms:
+                # Too brief to be an intentional pinch: discard silently.
+                pass
+            else:
+                # Anything that was held and not turned into a drag is a click,
+                # however long it was held. Requiring a release inside tap_max_ms
+                # silently discarded every deliberate, slow pinch.
                 if t_ms - self._last_click_at <= self.double_click_ms:
                     self._last_click_at = -1e9
                     events.append(
@@ -224,6 +240,15 @@ class ClickIntent:
     @property
     def dragging(self) -> bool:
         return self._dragging
+
+    @property
+    def pressed(self) -> bool:
+        return self._pressed_at is not None
+
+    @property
+    def press_pos(self) -> tuple[float, float] | None:
+        """Where the pointer was when the press started."""
+        return self._press_pos
 
 
 def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:

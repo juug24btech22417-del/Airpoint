@@ -49,7 +49,8 @@ Flickable {
             spacing: Theme.gap
 
             Rectangle {
-                Layout.preferredWidth: 400
+                Layout.preferredWidth: Math.min(400, Math.max(260, page.width * 0.40))
+                Layout.minimumWidth: 220
                 Layout.preferredHeight: 250
                 radius: Theme.radius
                 color: "#05070A"
@@ -66,9 +67,23 @@ Flickable {
                 }
                 Text {
                     anchors.centerIn: parent
+                    width: parent.width - 24
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                     visible: !page.snap.test_mode
                     text: "Start a rehearsal to see the camera"
                     color: Theme.muted
+                    font.pixelSize: Theme.fontSm
+                }
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width - 24
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    visible: page.snap.test_mode && page.snap.camera_ok !== true
+                    text: "Camera is not running: "
+                        + (page.snap.error || "waiting for the first frame...")
+                    color: Theme.warn
                     font.pixelSize: Theme.fontSm
                 }
                 Text {

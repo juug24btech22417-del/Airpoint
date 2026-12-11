@@ -65,14 +65,58 @@ def test_middle_pinch_ratio_independent_of_index():
     assert a.thumb_middle_ratio < 0.30
 
 
-def test_pinch_hysteresis_requires_release_above_open_threshold():
+def test_pinch_release_is_relative_to_how_hard_the_hand_pinched():
+    """Requiring a fixed 0.48 to release made a relaxed pinch stay pressed, which
+    left the pointer dragging after the hand had clearly let go."""
     det = PinchDetector(close=0.30, open=0.48)
     assert det.update(0.6) is False
+    assert det.update(0.25) is False  # first frame only arms the confirmation
     assert det.update(0.25) is True
-    # Between close and open: must stay active (no chatter).
-    assert det.update(0.40) is True
-    assert det.update(0.47) is True
-    assert det.update(0.55) is False
+    assert det.release_threshold < 0.48
+    # Half-opening the fingers must not end a press that is still intended: a
+    # wrist turn during a drag moves this ratio by more than that.
+    for ratio in (0.36, 0.38, 0.39):
+        assert det.update(ratio) is True
+    assert det.active is True
+    # A clear, sustained opening does release.
+    assert det.update(0.45) is True
+    assert det.update(0.45) is True
+    assert det.update(0.45) is False
+
+
+def test_pinch_stays_active_between_close_and_release_threshold():
+    det = PinchDetector(close=0.30, open=0.48)
+    det.update(0.25)
+    det.update(0.25)
+    assert det.update(0.32) is True
+    assert det.update(0.33) is True
+    assert det.active is True
+
+
+def test_single_frame_pinch_dip_does_not_activate():
+    det = PinchDetector(close=0.30, open=0.48)
+    assert det.update(0.20) is False
+    assert det.update(0.60) is False
+    assert det.active is False
+
+
+def test_pinch_confirmation_is_configurable():
+    det = PinchDetector(close=0.30, open=0.48, confirm_frames=3)
+    assert det.update(0.20) is False
+    assert det.update(0.20) is False
+    assert det.update(0.20) is True
+
+
+def test_safe_pinch_thresholds_clamp_loose_values():
+    from airpoint.tracking.hand_geometry import safe_pinch_thresholds
+
+    close, open_ = safe_pinch_thresholds(0.62, 0.80)
+    assert close <= 0.34
+    assert open_ > close
+    close, open_ = safe_pinch_thresholds(0.30, 0.32)  # gap too small
+    assert open_ >= close + 0.12
+    close, open_ = safe_pinch_thresholds(-5, 0)  # nonsense input
+    assert 0 < close < open_
 
 
 def test_pinch_detector_progress_tracks_closure():

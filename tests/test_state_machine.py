@@ -94,17 +94,35 @@ def test_click_intent_double_pinch_double_click():
     ci = ClickIntent(tap_max_ms=300, double_click_ms=400)
     pos = (0.5, 0.5)
     ci.update(True, 0, pos, 1.0, "Right")
-    ci.update(False, 100, pos, 1.0, "Right")
-    ci.update(True, 200, pos, 1.0, "Right")
-    events = ci.update(False, 260, pos, 1.0, "Right")
+    ci.update(False, 120, pos, 1.0, "Right")
+    ci.update(True, 250, pos, 1.0, "Right")
+    events = ci.update(False, 400, pos, 1.0, "Right")
     assert events[0].action == "double_click"
 
 
-def test_click_intent_slow_pinch_beyond_tap_is_not_click():
+def test_click_intent_ignores_a_flicker_shorter_than_min_press():
+    """A one or two frame landmark dip must never inject a click."""
+    ci = ClickIntent(tap_max_ms=320, min_press_ms=90)
+    pos = (0.5, 0.5)
+    ci.update(True, 0, pos, 1.0, "Right")
+    assert ci.update(False, 35, pos, 1.0, "Right") == []
+
+
+def test_click_intent_ignores_low_confidence_presses():
+    ci = ClickIntent(min_press_ms=90, confidence_min=0.45)
+    pos = (0.5, 0.5)
+    ci.update(True, 0, pos, 0.2, "Right")
+    assert ci.update(False, 150, pos, 0.2, "Right") == []
+
+
+def test_click_intent_slow_pinch_is_still_a_click():
+    """A slow, deliberate pinch must click. Dropping anything held longer than
+    tap_max silently threw away most real clicks."""
     ci = ClickIntent(tap_max_ms=200, drag_hold_ms=500)
     pos = (0.5, 0.5)
     ci.update(True, 0, pos, 1.0, "Right")
-    assert ci.update(False, 450, pos, 1.0, "Right") == []
+    events = ci.update(False, 450, pos, 1.0, "Right")
+    assert [e.action for e in events] == ["left_click"]
 
 
 def test_drag_starts_while_held_and_ends_on_release():

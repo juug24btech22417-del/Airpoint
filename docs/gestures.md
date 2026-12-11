@@ -8,7 +8,7 @@ camera and at any distance. Everything below is configurable in **Gesture Studio
 | Gesture | Default action | Notes |
 |---|---|---|
 | Point (index only) | Move cursor | Cursor anchor is the index tip. |
-| Thumb + index pinch | Left click | Release within 320 ms = click. Hold and move = drag. Two pinches within 420 ms = double click. |
+| Thumb + index pinch | Left click | The pinch must stay closed for 2 frames and for at least 90 ms before release counts as a click. Release within 320 ms = click. Hold and move = drag. Two pinches within 420 ms = double click. |
 | Thumb + middle pinch | Right click | Separate detector, independent of the index. |
 | Two fingers (index + middle) | Scroll | Axis-locked: vertical or horizontal, never diagonal jitter. |
 | Open palm | Release / stop | Ends an active drag and stops cursor movement. |

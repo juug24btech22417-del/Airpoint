@@ -117,7 +117,10 @@ class ScrollDetector:
 
     gain: float = 6.0
     axis_lock: float = 1.3
-    dead_zone: float = 0.004
+    dead_zone: float = 0.0015
+    # Motion needed before the dominant axis is trusted. Deciding per frame meant
+    # a slow, slightly diagonal sweep never locked an axis and never scrolled.
+    axis_confirm: float = 0.006
     _accum_x: float = 0.0
     _accum_y: float = 0.0
     _last: tuple[float, float] | None = None
@@ -132,13 +135,18 @@ class ScrollDetector:
         dy = y - self._last[1]
         self._last = (x, y)
 
-        if abs(dx) < self.dead_zone and abs(dy) < self.dead_zone:
-            return (0, 0)
         if self._axis is None:
-            self._axis = "y" if abs(dy) >= abs(dx) * self.axis_lock else (
-                "x" if abs(dx) >= abs(dy) * self.axis_lock else None
-            )
-            if self._axis is None:
+            if abs(dx) < self.dead_zone and abs(dy) < self.dead_zone:
+                return (0, 0)
+            self._accum_x += dx
+            self._accum_y += dy
+            if (abs(self._accum_y) >= self.axis_confirm
+                    and abs(self._accum_y) >= abs(self._accum_x) * self.axis_lock):
+                self._axis = "y"
+            elif (abs(self._accum_x) >= self.axis_confirm
+                    and abs(self._accum_x) >= abs(self._accum_y) * self.axis_lock):
+                self._axis = "x"
+            else:
                 return (0, 0)
 
         if self._axis == "y":

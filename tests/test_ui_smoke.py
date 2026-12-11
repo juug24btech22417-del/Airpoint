@@ -31,37 +31,6 @@ QML_DIR = Path(__file__).resolve().parents[1] / "airpoint" / "ui" / "qml"
 QML_MAIN = QML_DIR / "Main.qml"
 
 
-@pytest.fixture
-def qml_app(qapp, tmp_path):
-    QQuickStyle.setStyle("Basic")
-    qmlRegisterSingletonType(
-        QUrl.fromLocalFile(str(QML_DIR / "Theme.qml")), "Airpoint", 1, 0, "Theme"
-    )
-    db = Database(tmp_path / "ui.db")
-    settings = AppSettings()
-    engine = AirpointEngine(
-        settings=settings,
-        bus=EventBus(),
-        db=db,
-        deps=EngineDeps(input_backend=RecordingInput(), hotkeys=False),
-    )
-    backend = Backend(engine, settings, db)
-
-    engine_qml = QQmlApplicationEngine()
-    engine_qml.addImageProvider("airpoint", backend.preview)
-    engine_qml.rootContext().setContextProperty("backend", backend)
-    warnings: list[str] = []
-    engine_qml.warnings.connect(lambda errs: warnings.extend(e.toString() for e in errs))
-    engine_qml.load(QUrl.fromLocalFile(str(QML_MAIN)))
-    qapp.processEvents()
-
-    yield engine_qml, backend, engine, warnings
-
-    engine.stop()
-    db.close()
-    engine_qml.deleteLater()
-
-
 def test_main_qml_loads_without_errors(qml_app, qtbot):
     engine_qml, backend, _, warnings = qml_app
     roots = engine_qml.rootObjects()
@@ -75,9 +44,9 @@ def test_navigation_covers_every_section(qml_app, qtbot):
     engine_qml, backend, _, warnings = qml_app
     labels = [item["label"] for item in NAV_ITEMS]
     assert labels == [
-        "Overview", "Test & Verify", "Hand Control", "Head Control", "Hybrid Control",
-        "Gesture Studio", "Calibration", "App Profiles", "Accessibility",
-        "Performance", "Settings",
+        "Overview", "Test & Verify", "Practice", "Hand Control", "Head Control",
+        "Hybrid Control", "Gesture Studio", "Calibration", "App Profiles",
+        "Accessibility", "Performance", "Settings",
     ]
 
 
@@ -145,6 +114,78 @@ def test_calibration_swap_toggle_reaches_settings(qml_app):
     backend.setSetting("tracking", "swap_handedness", True)
     assert engine.settings.tracking.swap_handedness is True
     assert backend.calibrationState["swap_handedness"] is True
+
+
+def test_calibration_auto_advances_after_the_countdown(qml_app):
+    """A finished step moves on by itself, and the countdown is reported to the UI."""
+    import time as _time
+
+    _, backend, _, _ = qml_app
+    backend._calibrating = True
+    backend.wizard.go_to(0)
+    backend.wizard.current.completed = True
+
+    backend._step_auto_advance()  # first call arms the countdown
+    assert backend.calibrationState["auto_advance"]["pending"] is True
+    assert backend.wizard.index == 0
+
+    backend._auto_next_at = _time.monotonic() * 1000.0 - 1.0
+    backend._step_auto_advance()
+    assert backend.wizard.index == 1
+    assert backend.calibrationState["auto_advance"]["pending"] is False
+    backend._calibrating = False
+
+
+def test_manual_navigation_cancels_auto_advance(qml_app):
+    _, backend, _, _ = qml_app
+    backend._calibrating = True
+    backend.wizard.go_to(0)
+    backend.wizard.current.completed = True
+    backend._step_auto_advance()
+    assert backend.calibrationState["auto_advance"]["pending"] is True
+    backend.calibrationNext()
+    assert backend.calibrationState["auto_advance"]["pending"] is False
+    backend._calibrating = False
+
+
+def test_calibration_state_carries_step_detail_and_pointer(qml_app):
+    _, backend, _, _ = qml_app
+    state = backend.calibrationState
+    assert "detail" in state
+    assert "active" in state["pointer"]
+
+
+def test_practice_state_counts_only_real_gesture_events(qml_app):
+    """Practice mirrors the real recogniser output; it never injects input."""
+    from types import SimpleNamespace
+
+    from airpoint.core.types import GestureEvent
+    from airpoint.gestures.recognizer import GestureOutput
+    from tests.synthetic import make_hand, make_result
+
+    _, backend, engine, _ = qml_app
+    state = backend.practiceState
+    assert state["running"] is False
+    assert state["clicks"] == 0
+
+    backend._practice = True
+    backend._practice_state = backend._empty_practice_state(running=True)
+    hand = make_hand("Right", pinch_index=0.10)
+    frame = SimpleNamespace(result=make_result([hand]), processed_at_ms=0, frame=None)
+    out = GestureOutput(
+        confidence=0.9,
+        events=[GestureEvent("primary_pinch", "fire", "Right", 0.9, action="left_click")],
+        primary_seen=True,
+        secondary_seen=False,
+        active=["primary_pinch"],
+    )
+    backend._practice_frame(frame, out)
+    assert backend.practiceState["clicks"] == 1
+    assert backend.practiceState["right_hand"] is True
+    assert backend.practiceState["gesture"] == "primary_pinch"
+    assert engine.guard.enabled is False  # rehearsal can never inject
+    backend._stop_practice()
+    assert backend.practiceState["running"] is False
 
 
 def test_verification_report_starts_empty(qml_app):

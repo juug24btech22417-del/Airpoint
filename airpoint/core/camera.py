@@ -92,8 +92,39 @@ class CameraConfig:
     height: int = 480
     fps: int = 30
     mirror: bool = True
-    backend: str = "CAP_DSHOW"      # DirectShow is the reliable backend on Windows
+    # Preferred backend only - `CameraSource.open` falls back through the others
+    # automatically. DirectShow is listed first here for older drivers, but it is
+    # tried after Media Foundation because some drivers make it hang for minutes.
+    backend: str = "CAP_ANY"
     buffer_size: int = 1
+
+
+# One backend can block indefinitely inside the driver (DirectShow does this on
+# some webcams), which used to leave the app with no camera, no error and no way
+# to recover. Every open attempt is therefore time-boxed.
+OPEN_TIMEOUT_S = 3.0
+_BACKEND_FALLBACK = ("CAP_MSMF", "CAP_DSHOW", "CAP_ANY")
+# Which backend actually worked for a device, so restarts in the same session do
+# not have to rediscover it (and never pay the timeout again).
+_backend_hint: dict[int, str] = {}
+
+
+def _safe_release(cap) -> None:
+    if cap is None:
+        return
+    try:
+        cap.release()
+    except Exception:  # pragma: no cover - driver teardown
+        pass
+
+
+def _candidate_names(index: int, preferred: str) -> list[str]:
+    """Backends to try, best-known first, without duplicates."""
+    names: list[str] = []
+    for name in (_backend_hint.get(index, ""), "CAP_MSMF", preferred, "CAP_DSHOW", "CAP_ANY"):
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 class CameraSource:
@@ -102,26 +133,82 @@ class CameraSource:
     def __init__(self, config: CameraConfig) -> None:
         self.config = config
         self._cap = None
+        self.backend_name: str = ""
+
+    def _open_backend(self, cv2, name: str, flag: int):
+        """Open one backend, never blocking longer than ``OPEN_TIMEOUT_S``.
+
+        The actual driver call runs in a throwaway thread; if it does not answer
+        in time we abandon it and try the next backend. An abandoned call that
+        eventually succeeds releases its handle immediately instead of stealing
+        the device from the backend that did work.
+        """
+        box: dict[str, object] = {}
+        done = threading.Event()
+        abandoned = threading.Event()
+
+        def attempt() -> None:
+            cap = None
+            try:
+                cap = cv2.VideoCapture(self.config.index, flag)
+            except Exception:  # pragma: no cover - driver specific
+                log.exception("camera backend %s raised while opening", name)
+            if abandoned.is_set():
+                _safe_release(cap)
+            else:
+                box["cap"] = cap
+            done.set()
+
+        threading.Thread(
+            target=attempt, name=f"airpoint-camera-open-{name}", daemon=True
+        ).start()
+        if not done.wait(OPEN_TIMEOUT_S):
+            abandoned.set()
+            if not done.wait(0.05):
+                log.warning(
+                    "camera backend %s did not respond within %.1fs - trying the next one",
+                    name, OPEN_TIMEOUT_S,
+                )
+                return None
+        return box.get("cap")
 
     def open(self) -> bool:
+        if self._cap is not None:
+            return True
         try:
             import cv2
         except Exception as exc:  # pragma: no cover - hardware path
-            log.error("OpenCV unavailable: %s", exc)
+            log.error("OpenCV is unavailable, so no camera can be opened: %s", exc)
             return False
         cfg = self.config
-        backend = getattr(cv2, cfg.backend, cv2.CAP_ANY) if sys.platform == "win32" else cv2.CAP_ANY
-        cap = cv2.VideoCapture(cfg.index, backend)
-        if not cap.isOpened():
-            cap.release()
-            log.error("camera %s could not be opened", cfg.index)
-            return False
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.width)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.height)
-        cap.set(cv2.CAP_PROP_FPS, cfg.fps)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, cfg.buffer_size)
-        self._cap = cap
-        return True
+        names = [n for n in _candidate_names(cfg.index, cfg.backend) if hasattr(cv2, n)]
+        if sys.platform != "win32" and hasattr(cv2, "CAP_ANY"):
+            names = ["CAP_ANY"]
+        failures: list[str] = []
+        for name in names:
+            cap = self._open_backend(cv2, name, int(getattr(cv2, name)))
+            if cap is None:
+                failures.append(f"{name} did not answer")
+                continue
+            if not cap.isOpened():
+                failures.append(f"{name} unavailable")
+                _safe_release(cap)
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.height)
+            cap.set(cv2.CAP_PROP_FPS, cfg.fps)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, cfg.buffer_size)
+            self._cap = cap
+            self.backend_name = name
+            _backend_hint[cfg.index] = name
+            log.info("camera %s opened via %s", cfg.index, name)
+            return True
+        log.error(
+            "camera %s could not be opened with any backend (%s); check that no other "
+            "application is using it and that Windows camera privacy allows desktop apps",
+            cfg.index, "; ".join(failures) or "none available",
+        )
+        return False
 
     def read(self) -> object | None:
         if self._cap is None:
@@ -141,10 +228,7 @@ class CameraSource:
 
     def close(self) -> None:
         if self._cap is not None:
-            try:
-                self._cap.release()
-            except Exception:  # pragma: no cover
-                pass
+            _safe_release(self._cap)
             self._cap = None
 
     def reconnect(self, attempts: int = 3) -> bool:
@@ -160,7 +244,12 @@ class CameraWorker(threading.Thread):
     """Capture loop feeding a LatestFrameSlot.
 
     Emits callbacks (not events) to keep the hot path allocation-free:
-    ``on_error`` fires once per failure streak, ``on_frame`` after every store.
+    ``on_error`` fires once per failure streak, ``on_open`` once the device is
+    actually delivering, ``on_frame`` after every store.
+
+    A camera that cannot be opened is retried instead of being given up on: the
+    usual causes (another app still holding it, a driver that needs a moment
+    after sleep) fix themselves within a few seconds.
     """
 
     def __init__(
@@ -169,6 +258,7 @@ class CameraWorker(threading.Thread):
         config: CameraConfig | None = None,
         source_factory: Callable[[CameraConfig], CameraSource] | None = None,
         on_error: Callable[[str], None] | None = None,
+        on_open: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(name="airpoint-camera", daemon=True)
         self.slot = slot
@@ -177,45 +267,93 @@ class CameraWorker(threading.Thread):
         self._source: CameraSource | None = None
         self._stop_event = threading.Event()
         self._on_error = on_error
+        self._on_open = on_open
         self.frames_captured = 0
         self.read_failures = 0
+        self.open_retries = 0
+        self.retry_base_s = 1.0
+        self.opened = False
         self.last_frame: Frame | None = None
         self._last_error_at = 0.0
+        self._open_error_sent = False
 
     # -- lifecycle -------------------------------------------------------
+    def _ensure_open(self) -> bool:
+        """Open the device, retrying with backoff until it works or we stop."""
+        attempt = 0
+        while not self._stop_event.is_set():
+            attempt += 1
+            opened = False
+            if self._source is not None:
+                try:
+                    opened = bool(self._source.open())
+                except Exception:  # pragma: no cover - driver failure
+                    log.exception("camera open raised")
+            if opened:
+                self.opened = True
+                self.open_retries = attempt - 1
+                self._open_error_sent = False
+                if attempt > 1:
+                    log.info("camera opened after %d retries", attempt - 1)
+                if self._on_open:
+                    try:
+                        self._on_open()
+                    except Exception:  # noqa: BLE001
+                        log.exception("camera open handler failed")
+                return True
+            if not self._open_error_sent:
+                self._open_error_sent = True
+                self._emit_error("camera-open-failed")
+            # 1 s, 2 s, 3 s ... capped at 5 s: quick recovery without hammering
+            # a driver that is genuinely busy.
+            if self._stop_event.wait(min(5.0, self.retry_base_s * attempt)):
+                return False
+        return False
+
     def run(self) -> None:  # pragma: no cover - exercised via integration test
         self._source = self._source_factory(self.config)
-        if not self._source.open():
-            self._emit_error("camera-open-failed")
-            return
-        idx = 0
-        consecutive_failures = 0
-        while not self._stop_event.is_set():
-            image = self._source.read()
-            if image is None:
-                consecutive_failures += 1
-                self.read_failures += 1
-                if consecutive_failures % 30 == 1:
-                    self._emit_error("camera-read-failed")
-                if consecutive_failures >= 60:
-                    if self._source.reconnect():
-                        consecutive_failures = 0
-                    else:
-                        self._emit_error("camera-disconnected")
-                        break
-                time.sleep(0.05)
-                continue
+        try:
+            if not self._ensure_open():
+                return
+            idx = 0
             consecutive_failures = 0
-            idx += 1
-            h, w = getattr(image, "shape", (0, 0))[:2]
-            frame = Frame(image=image, captured_at_ms=time.monotonic() * 1000.0,
-                          index=idx, width=int(w), height=int(h),
-                          mirrored=self.config.mirror)
-            self.frames_captured += 1
-            self.last_frame = frame
-            self.slot.put(frame)
-        if self._source:
-            self._source.close()
+            while not self._stop_event.is_set():
+                image = self._source.read()
+                if image is None:
+                    consecutive_failures += 1
+                    self.read_failures += 1
+                    if consecutive_failures == 20:
+                        # ~1 s of nothing: say it once per streak, not per frame.
+                        self._emit_error("camera-read-failed")
+                    if consecutive_failures >= 60:
+                        self.opened = False
+                        self._emit_error("camera-disconnected")
+                        try:
+                            self._source.close()
+                        except Exception:  # pragma: no cover
+                            pass
+                        if not self._ensure_open():
+                            break
+                        consecutive_failures = 0
+                        continue
+                    time.sleep(0.05)
+                    continue
+                consecutive_failures = 0
+                idx += 1
+                h, w = getattr(image, "shape", (0, 0))[:2]
+                frame = Frame(image=image, captured_at_ms=time.monotonic() * 1000.0,
+                              index=idx, width=int(w), height=int(h),
+                              mirrored=self.config.mirror)
+                self.frames_captured += 1
+                self.last_frame = frame
+                self.slot.put(frame)
+        finally:
+            self.opened = False
+            if self._source:
+                try:
+                    self._source.close()
+                except Exception:  # pragma: no cover
+                    pass
 
     def _emit_error(self, code: str) -> None:
         now = time.monotonic()
@@ -236,6 +374,11 @@ class CameraWorker(threading.Thread):
     @property
     def running(self) -> bool:
         return self.is_alive() and not self._stop_event.is_set()
+
+    @property
+    def ready(self) -> bool:
+        """True only while the device is open and frames are flowing."""
+        return self.opened and self.is_alive() and not self._stop_event.is_set()
 
 
 class SyntheticCamera(CameraSource):

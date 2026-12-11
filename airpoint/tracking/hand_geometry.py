@@ -111,6 +111,28 @@ PINCH_OPEN = 0.48
 STRAIGHT_ANGLE = 155.0
 EXTEND_REACH_MARGIN = 1.10
 
+# A genuine thumb-index pinch measures far below this even on large hands. A
+# threshold above it would classify a relaxed, hovering hand as pinched - which
+# is exactly how a click storm starts. Calibration and user settings are clamped
+# into this band so a bad measurement can never make the pointer click by itself.
+PINCH_CLOSE_MAX = 0.34
+PINCH_OPEN_MAX = 0.80
+PINCH_MIN_GAP = 0.12
+
+
+def safe_pinch_thresholds(close: float, open_: float) -> tuple[float, float]:
+    """Clamp pinch thresholds to a band where only a deliberate pinch fires."""
+    try:
+        c = float(close)
+        o = float(open_)
+    except (TypeError, ValueError):
+        c, o = PINCH_CLOSED, PINCH_OPEN
+    if not (c == c and o == o):  # NaN guard
+        c, o = PINCH_CLOSED, PINCH_OPEN
+    c = min(max(c, 0.06), PINCH_CLOSE_MAX)
+    o = min(max(o, c + PINCH_MIN_GAP), PINCH_OPEN_MAX)
+    return (round(c, 3), round(o, 3))
+
 
 def _palm_scale(pts: tuple[Point, ...]) -> float:
     """Robust palm size: mean of wrist->middle-MCP and index->pinky MCP spans."""
@@ -197,20 +219,51 @@ def pinch_ratio(metrics: HandMetrics, finger: str = "index") -> float:
 
 
 class PinchDetector:
-    """Hysteresis pinch detector.
+    """Hysteresis pinch detector with temporal confirmation.
 
     A pinch becomes active only below ``close`` and stays active until the ratio
-    rises above ``open``. This prevents click chatter when the ratio hovers at a
-    threshold, which is the single most common cause of accidental multi-clicks.
+    rises above ``open``. Both transitions must hold for several consecutive
+    frames, so a single noisy landmark frame cannot produce a press/release pair
+    (and therefore cannot inject a click while the hand merely hovers).
     """
 
-    def __init__(self, close: float = PINCH_CLOSED, open: float = PINCH_OPEN) -> None:
+    def __init__(
+        self,
+        close: float = PINCH_CLOSED,
+        open: float = PINCH_OPEN,
+        confirm_frames: int = 2,
+        release_frames: int = 3,
+        release_gap: float = 0.16,
+    ) -> None:
         if open <= close:
             raise ValueError("open threshold must exceed close threshold")
         self.close = close
         self.open = open
+        self.confirm_frames = max(1, int(confirm_frames))
+        self.release_frames = max(1, int(release_frames))
+        self.release_gap = max(0.14, float(release_gap))
         self._active = False
         self._progress = 0.0
+        self._close_run = 0
+        self._open_run = 0
+        self._min_ratio = 1.0
+
+    @property
+    def release_threshold(self) -> float:
+        """Ratio that ends a press.
+
+        Requiring the fixed ``open`` ratio made a press latch on: someone who
+        pinched to 0.10 and then relaxed to 0.40 still counted as pinching, so the
+        button stayed down and the hand dragged the pointer around. Releasing
+        relative to how hard *this* hand pinched fixes that without allowing a
+        hovering hand to press at all.
+
+        The relative gap is deliberately generous: while a drag is held the gap
+        between thumb and index moves a few percent with every wrist turn, and a
+        tighter band released the button mid-drag. A hand that really opens goes
+        far past this, so the release still feels immediate.
+        """
+        return max(self.close + 0.10, self._min_ratio + self.release_gap)
 
     @property
     def active(self) -> bool:
@@ -223,10 +276,25 @@ class PinchDetector:
 
     def update(self, ratio: float) -> bool:
         if self._active:
-            if ratio >= self.open:
-                self._active = False
-        elif ratio <= self.close:
-            self._active = True
+            self._min_ratio = min(self._min_ratio, ratio)
+            if ratio >= self.release_threshold:
+                self._open_run += 1
+                if self._open_run >= self.release_frames:
+                    self._active = False
+                    self._open_run = 0
+                    self._close_run = 0
+            else:
+                self._open_run = 0
+        else:
+            if ratio <= self.close:
+                self._close_run += 1
+                if self._close_run >= self.confirm_frames:
+                    self._active = True
+                    self._min_ratio = ratio
+                    self._close_run = 0
+                    self._open_run = 0
+            else:
+                self._close_run = 0
         span = max(1e-6, self.open - self.close)
         self._progress = max(0.0, min(1.0, (self.open - ratio) / span))
         return self._active
@@ -234,6 +302,9 @@ class PinchDetector:
     def reset(self) -> None:
         self._active = False
         self._progress = 0.0
+        self._close_run = 0
+        self._open_run = 0
+        self._min_ratio = 1.0
 
 
 def landmarks_to_points(landmarks: tuple[Landmark, ...], aspect: float) -> list[tuple[float, float]]:

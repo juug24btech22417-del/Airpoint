@@ -31,7 +31,8 @@ you observe — fabricated "looks good" does not count.
 ## 3. Primary gestures (use Test & Verify, not a live session)
 
 - [ ] Point: cursor tracks the index tip smoothly.
-- [ ] Pinch: exactly one left click per pinch (watch the HUD / checklist).
+- [ ] Hover and move for 10 seconds without pinching: zero clicks in Practice.
+- [ ] Pinch: exactly one left click per pinch (watch the HUD / checklist / Practice).
 - [ ] Hold pinch and move: drag starts and stays until release.
 - [ ] Double pinch: exactly one double click.
 - [ ] Thumb + middle pinch: right click.

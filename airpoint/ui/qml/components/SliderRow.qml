@@ -20,11 +20,19 @@ RowLayout {
     spacing: 12
     opacity: enabledControl ? 1.0 : 0.5
 
-    ColumnLayout {
+        ColumnLayout {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         spacing: 2
-        Text { text: row.label; color: Theme.text; font.pixelSize: Theme.fontSm }
         Text {
+            text: row.label
+            color: Theme.text
+            font.pixelSize: Theme.fontSm
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+        }
+        Text
+        {
             text: row.description
             color: Theme.muted
             font.pixelSize: Theme.fontXs
@@ -36,7 +44,8 @@ RowLayout {
 
     Slider {
         id: slider
-        Layout.preferredWidth: 170
+        Layout.preferredWidth: 150
+        Layout.minimumWidth: 90
         from: row.from
         to: row.to
         stepSize: row.stepSize

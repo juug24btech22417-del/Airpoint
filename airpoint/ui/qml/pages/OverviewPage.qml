@@ -49,9 +49,11 @@ Flickable {
             Layout.fillWidth: true
             spacing: Theme.gap
 
-            // live preview
+            // live preview: shrinks with the window instead of pushing the
+            // metric tiles off the right edge
             Rectangle {
-                Layout.preferredWidth: 430
+                Layout.preferredWidth: Math.min(430, Math.max(280, page.width * 0.42))
+                Layout.minimumWidth: 240
                 Layout.preferredHeight: 262
                 radius: Theme.radius
                 color: "#05070A"
@@ -110,20 +112,20 @@ Flickable {
                     Layout.fillWidth: true
                     spacing: Theme.gap
                     MetricTile {
-
+                        Layout.minimumWidth: 84
                         label: "Tracking FPS"
                         value: (page.snap.fps || 0).toFixed(0)
                         hint: page.snap.state === "active" ? "measured" : "idle"
                         tone: page.snap.fps > 20 ? Theme.good : Theme.warn
                     }
                     MetricTile {
-
+                        Layout.minimumWidth: 84
                         label: "Inference"
                         value: (page.snap.inference_ms || 0).toFixed(1) + " ms"
                         hint: "per frame"
                     }
                     MetricTile {
-
+                        Layout.minimumWidth: 84
                         label: "Latency"
                         value: (page.snap.latency_ms || 0).toFixed(0) + " ms"
                         hint: "capture to result"
@@ -133,18 +135,18 @@ Flickable {
                     Layout.fillWidth: true
                     spacing: Theme.gap
                     MetricTile {
-
+                        Layout.minimumWidth: 84
                         label: "Confidence"
                         value: Math.round((page.snap.confidence || 0) * 100) + "%"
                         tone: page.snap.confidence > 0.6 ? Theme.good : Theme.warn
                     }
                     MetricTile {
-
+                        Layout.minimumWidth: 84
                         label: "CPU"
                         value: (page.snap.cpu_percent || 0).toFixed(0) + "%"
                     }
                     MetricTile {
-
+                        Layout.minimumWidth: 84
                         label: "Memory"
                         value: (page.snap.memory_mb || 0).toFixed(0) + " MB"
                     }
@@ -195,25 +197,27 @@ Flickable {
         SectionCard {
 
             title: "Session"
-            RowLayout {
+            // Flow wraps the four facts instead of pushing the last one past the
+            // card edge on a narrow window.
+            Flow {
                 Layout.fillWidth: true
                 spacing: 24
-                ColumnLayout {
+                Column {
                     spacing: 2
                     Text { text: "Mode"; color: Theme.muted; font.pixelSize: Theme.fontXs }
                     Text { text: (page.snap.mode || "-").replace(/_/g, " "); color: Theme.text; font.pixelSize: Theme.fontSm }
                 }
-                ColumnLayout {
+                Column {
                     spacing: 2
                     Text { text: "Profile"; color: Theme.muted; font.pixelSize: Theme.fontXs }
                     Text { text: page.snap.profile || "default"; color: Theme.text; font.pixelSize: Theme.fontSm }
                 }
-                ColumnLayout {
+                Column {
                     spacing: 2
                     Text { text: "Cursor owner"; color: Theme.muted; font.pixelSize: Theme.fontXs }
                     Text { text: page.snap.owner || "none"; color: Theme.text; font.pixelSize: Theme.fontSm }
                 }
-                ColumnLayout {
+                Column {
                     spacing: 2
                     Text { text: "Emergency hotkey"; color: Theme.muted; font.pixelSize: Theme.fontXs }
                     Text {
@@ -222,7 +226,6 @@ Flickable {
                         font.pixelSize: Theme.fontSm
                     }
                 }
-                Item { Layout.fillWidth: true }
             }
         }
 

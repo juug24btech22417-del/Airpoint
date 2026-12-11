@@ -181,17 +181,34 @@ def test_range_step_records_region_from_movement():
     assert region[0] < region[2] and region[1] < region[3]
 
 
+def test_pinch_step_needs_real_pinch_cycles():
+    """A hand that merely moves must not be accepted as pinch calibration."""
+    w = CalibrationWizard()
+    w.go_to(7)
+    out = GestureOutput(confidence=0.8)
+    t = 1000.0
+    for i in range(45):
+        ratio = 0.45 + 0.01 * (i % 3)  # hovering, never closed
+        hand = make_hand("Right", extended=("index",), pinch_index=ratio)
+        w.feed(_tf([hand]), out, t)
+        t += 100
+    assert not w.current.completed
+    assert "pinch_close" not in w.values
+
+
 def test_pinch_step_produces_thresholds():
     w = CalibrationWizard()
     w.go_to(7)
     out = GestureOutput(confidence=0.8)
     t = 1000.0
-    for i in range(40):
-        ratio = 0.08 if i % 2 == 0 else 0.85
-        hand = make_hand("Right", extended=("index",), pinch_index=ratio)
-        w.feed(_tf([hand]), out, t)
-        t += 100
+    # Three complete pinch/open cycles, several frames each, like a real hand.
+    for _ in range(3):
+        for ratio in (0.10, 0.10, 0.10, 0.86, 0.86, 0.86, 0.86, 0.86):
+            hand = make_hand("Right", extended=("index",), pinch_index=ratio)
+            w.feed(_tf([hand]), out, t)
+            t += 100
     assert w.current.completed
+    assert 0.06 <= w.values["pinch_close"] <= 0.34
     assert w.values["pinch_close"] < w.values["pinch_open"]
 
 
@@ -205,6 +222,79 @@ def test_head_neutral_collects_samples():
         t += 100
     assert w.current.completed
     assert w.values["head_neutral"][0] > 0
+
+
+def test_summary_step_completes_as_soon_as_it_is_reached():
+    """The final "Ready" step used to wait for tracking forever and blocked Apply."""
+    w = CalibrationWizard()
+    assert w.go_to(len(w.state) - 1)
+    assert w.current.step.id is StepKind.SUMMARY
+    assert w.current.completed
+    assert w.current.message
+    data = w.as_dict()
+    assert data["steps"][-1]["completed"] is True
+    # Feeding frames must not un-complete it either.
+    w.feed(_tf([make_hand("Right")]), GestureOutput(confidence=0.8), 1000)
+    assert w.current.completed
+
+
+def test_hands_step_accepts_a_single_steady_hand():
+    w = CalibrationWizard()
+    w.go_to(3)
+    out = GestureOutput(confidence=0.8)
+    t = 1000.0
+    for _ in range(25):
+        w.feed(_tf([make_hand("Right")]), out, t)
+        t += 100
+    assert w.current.completed
+    assert w.values["hands"] == "primary"
+
+
+def test_dwell_step_accepts_a_small_steady_window():
+    """A realistic tremor must not reset the stillness counter every frame."""
+    import math as _math
+
+    w = CalibrationWizard()
+    w.go_to(10)
+    out = GestureOutput(confidence=0.8)
+    t = 1000.0
+    for i in range(40):
+        out.cursor_pos = (0.5 + 0.004 * _math.sin(i), 0.5 + 0.004 * _math.cos(i))
+        w.feed(_tf([make_hand("Right")]), out, t)
+        t += 100
+    assert w.current.completed
+    assert w.values["dwell_hold_ms"] > 0
+
+
+def test_pinch_step_adapts_to_a_conservative_pinch():
+    """A hand that cannot close below 0.30 must still be able to calibrate."""
+    w = CalibrationWizard()
+    w.go_to(7)
+    out = GestureOutput(confidence=0.8)
+    t = 1000.0
+    for _ in range(3):
+        for ratio in (0.26, 0.26, 0.26, 0.30, 0.78, 0.78, 0.78, 0.78, 0.78):
+            hand = make_hand("Right", extended=("index",), pinch_index=ratio)
+            w.feed(_tf([hand]), out, t)
+            t += 100
+    assert w.current.completed
+    assert 0.06 <= w.values["pinch_close"] <= 0.34
+    assert w.values["pinch_open"] - w.values["pinch_close"] >= 0.12
+
+
+def test_reentering_a_step_clears_stale_evidence():
+    w = CalibrationWizard()
+    w.go_to(10)
+    out = GestureOutput(confidence=0.8, cursor_pos=(0.5, 0.5))
+    t = 1000.0
+    for _ in range(40):
+        w.feed(_tf([make_hand("Right")]), out, t)
+        t += 100
+    assert w.current.completed
+    w.current.completed = False
+    w.go_to(10)
+    w.feed(_tf([make_hand("Right")]), out, 20000)
+    assert not w.current.completed
 
 
 def test_summary_values_are_json_friendly():

@@ -131,6 +131,7 @@ class AirpointEngine:
         self._last_frame_at = 0.0
         self._last_seen_at = 0.0
         self._input_enabled = False
+        self._input_arm_at = 0.0
         self._loss_reported = False
         self._owner = CursorOwner.NONE
         self._grabbing = False
@@ -264,6 +265,7 @@ class AirpointEngine:
             ),
             source_factory=self.deps.camera_factory,
             on_error=self._on_camera_error,
+            on_open=self._on_camera_open,
         )
         self.camera.start()
         perf = self.settings.performance
@@ -348,11 +350,22 @@ class AirpointEngine:
                 return False
             if not self.lifecycle.allow_injection(True):
                 return False
+            now = time.monotonic() * 1000.0
+            # Start from a clean gesture state. Anything that was half-detected
+            # while input was off (a relaxed pinch, a hand passing the frame)
+            # must not complete itself into a click the instant input goes live.
+            self.recognizer.release_all(now)
+            self.cursor.reset()
+            self.fusion.reset()
+            self.dwell.reset()
             self.guard.enable()
             self.guard.begin_physical_watch()
             self.watchdog.set_active(True)
             self._input_enabled = True
             self._loss_reported = False
+            # Short settle window: the pointer moves, but no gesture acts yet.
+            # Without this the first frame after enabling can fire a click.
+            self._input_arm_at = now + 600.0
             self.bus.publish(Topics.STATE, self.lifecycle.state)
             return True
 
@@ -436,6 +449,9 @@ class AirpointEngine:
                 target = self.cursor.update(
                     out.cursor_pos, now, move=True, precision=out.precision,
                     owner=CursorOwner.HAND, monitor_index=self.settings.cursor.monitor_target,
+                    # Never add lead to a pinned pointer: the small overshoot is
+                    # what made a click land past the thing that was aimed at.
+                    predict=not out.cursor_hold,
                 )
         elif owner is CursorOwner.HEAD:
             if self.settings.head.mode == "absolute" and head_norm is not None:
@@ -537,6 +553,9 @@ class AirpointEngine:
 
     # ------------------------------------------------------------------
     def _dispatch(self, out: GestureOutput, now: float) -> None:
+        if now < self._input_arm_at:
+            # Settling after Enable input: let the recogniser stabilise first.
+            return
         for event in out.events:
             self._handle_event(event, now)
         if out.scroll != (0, 0):
@@ -659,7 +678,7 @@ class AirpointEngine:
             "cursor": {"x": round(target.x), "y": round(target.y)} if target else None,
             "pinch_progress": round(out.pinch_progress, 2),
             "head_offset": out.head_offset,
-            "camera_ok": bool(self.camera and self.camera.is_alive()),
+            "camera_ok": bool(self.camera and self.camera.ready),
             "camera_blank": self.camera_blank,
             "hotkey_ok": getattr(self, "_hotkey_ok", False),
             "error": self._error_message,
@@ -732,8 +751,12 @@ class AirpointEngine:
                 self.head_estimator.neutral = tuple(float(v) for v in neutral)
                 self.settings.head.neutral = tuple(float(v) for v in neutral)
             if "pinch_close" in values and "pinch_open" in values:
-                close, open_ = float(values["pinch_close"]), float(values["pinch_open"])
-                if 0 < close < open_ < 1.5:
+                from airpoint.tracking.hand_geometry import safe_pinch_thresholds
+
+                close, open_ = safe_pinch_thresholds(
+                    float(values["pinch_close"]), float(values["pinch_open"])
+                )
+                if 0 < close < open_ <= 1.0:
                     self.settings.gestures.pinch_close = close
                     self.settings.gestures.pinch_open = open_
             if "sensitivity" in values:
@@ -817,12 +840,39 @@ class AirpointEngine:
     def _on_state_change(self, state: EngineState, reason: str) -> None:
         self.bus.publish(Topics.STATE, state)
 
+    # Human wording for every camera failure: a code alone tells the user nothing
+    # and used to leave the UI silent about a camera that never opened.
+    CAMERA_ERROR_TEXT = {
+        "camera-open-failed": (
+            "No camera could be opened. Another app may be using it, Windows camera "
+            "privacy may be blocking desktop apps, or the device is unplugged. "
+            "Airpoint keeps retrying - pick a different camera index in Settings."
+        ),
+        "camera-disconnected": (
+            "The camera stopped responding and was disconnected. Check the cable or "
+            "lens cover; Airpoint is trying to reconnect."
+        ),
+        "camera-read-failed": (
+            "The camera is not sending frames. Check the lens cover, the USB "
+            "connection, or pick another camera in Settings."
+        ),
+    }
+
     def _on_camera_error(self, code: str) -> None:
-        self._error_message = code
+        message = self.CAMERA_ERROR_TEXT.get(code, f"Camera error: {code}")
+        self._error_message = message
         self.guard.release_all()
-        self.bus.publish(Topics.ERROR, f"Camera error: {code}")
+        log.warning("camera error: %s (%s)", code, message)
+        self.bus.publish(Topics.ERROR, message)
         if code in ("camera-open-failed", "camera-disconnected"):
             self.lifecycle.set(EngineState.FAULT, code, force=True)
+
+    def _on_camera_open(self) -> None:
+        """The device opened: clear a camera fault so the app is usable again."""
+        self._error_message = ""
+        if self.lifecycle.state is EngineState.FAULT:
+            self.lifecycle.set(EngineState.ACTIVE, "camera-recovered", force=True)
+            self.bus.publish(Topics.STATE, self.lifecycle.state)
 
     def _on_pipeline_error(self, message: str) -> None:
         self._error_message = message
@@ -861,7 +911,7 @@ class AirpointEngine:
             "owner": self._owner.value,
             "precision": self.recognizer.precision,
             "dwell_progress": round(self._dwell_progress, 2),
-            "camera_ok": bool(self.camera and self.camera.is_alive()),
+            "camera_ok": bool(self.camera and self.camera.ready),
             "camera_blank": self.camera_blank,
             "hotkey_ok": getattr(self, "_hotkey_ok", False),
             "error": self._error_message,

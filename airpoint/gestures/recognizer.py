@@ -23,9 +23,18 @@ from airpoint.gestures.dynamic_gestures import (
 from airpoint.gestures.facial_gestures import FacialGestureDetector
 from airpoint.gestures.state_machine import ChannelConfig, ClickIntent, GestureChannel, HoldChannel
 from airpoint.gestures.static_gestures import StaticClassifier
-from airpoint.tracking.hand_geometry import HandMetrics, compute_metrics
+from airpoint.tracking.hand_geometry import HandMetrics, compute_metrics, safe_pinch_thresholds
 
 log = logging.getLogger(__name__)
+
+# A press pins the pointer to the point the user aimed at. It stays pinned for a
+# moment after the release as well, so the button-up is injected where the user
+# aimed instead of at an anchor that has already moved on.
+PRESS_HOLD_MS = 140.0
+
+# MediaPipe drops a hand for a frame or two when it moves fast or turns edge-on.
+# A press or a drag has to survive that hiccup instead of being torn down.
+HAND_LOST_GRACE_MS = 320.0
 
 
 @dataclass(slots=True)
@@ -49,7 +58,11 @@ class GestureOutput:
     secondary_seen: bool = False
     face_seen: bool = False
     cursor_locked: bool = False
+    # The pointer is pinned (mid-press or just after a click): the controller must
+    # not add prediction lead, or the pointer keeps sliding past the target.
+    cursor_hold: bool = False
     pinch_progress: float = 0.0
+    pinch_middle_progress: float = 0.0
 
 
 class GestureRecognizer:
@@ -70,6 +83,20 @@ class GestureRecognizer:
         self._last_t: float | None = None
         self.precision = False
         self._secondary_lock = False
+        # Anchor mode hysteresis: the cursor anchor must not flip between the
+        # index tip and the palm centre every few frames, which is what made the
+        # pointer jump around while the hand was held still.
+        self._anchor_mode = "palm"
+        self._anchor_mode_run = 0
+        self._anchor_last: tuple[float, float] | None = None
+        self._anchor_from: tuple[float, float] | None = None
+        self._anchor_blend = 1.0
+        # Pointer pinning: where the pointer was during the press, and where it
+        # must stay for a moment after the release.
+        self._pin_pos: tuple[float, float] | None = None
+        self._hold_pos: tuple[float, float] | None = None
+        self._hold_until = 0.0
+        self._last_primary_at: float | None = None
         self.configure(self.settings)
 
     # ------------------------------------------------------------------
@@ -102,12 +129,24 @@ class GestureRecognizer:
             "dual_task_view": ch("dual_task_view", 260, 150, 1200),
             "dual_grab_window": ch("dual_grab_window", 320, 120, 900),
         }
-        self.static.state_for("primary").configure("index", g.pinch_close, g.pinch_open)
-        self.static.state_for("primary").configure("middle", g.middle_pinch_close, g.middle_pinch_open)
+        # Clamp the pinch band. A saved or freshly calibrated threshold that is
+        # too loose makes a resting hand look pinched, and the pointer starts
+        # clicking everything it passes over.
+        close, open_ = safe_pinch_thresholds(g.pinch_close, g.pinch_open)
+        g.pinch_close, g.pinch_open = close, open_
+        mid_close, mid_open = safe_pinch_thresholds(g.middle_pinch_close, g.middle_pinch_open)
+        g.middle_pinch_close, g.middle_pinch_open = mid_close, mid_open
+        self.static.state_for("primary").configure("index", close, open_)
+        self.static.state_for("primary").configure("middle", mid_close, mid_open)
         self.click.tap_max_ms = 320.0
         self.click.double_click_ms = g.double_click_ms
-        self.click.drag_hold_ms = g.drag_hold_ms
-        self.click.drag_min_distance = g.drag_min_distance
+        self.click.drag_hold_ms = max(220.0, float(g.drag_hold_ms))
+        # Floor the drag distance: saved settings from before this fix carry 0.018,
+        # which is less than the drift of a hand holding a pinch, so every click
+        # would still become a drag for existing installs.
+        self.click.drag_min_distance = max(0.04, float(g.drag_min_distance))
+        self.click.min_press_ms = max(60.0, float(getattr(g, "click_min_press_ms", 90.0)))
+        self.click.confidence_min = conf
         for key in ("primary", "secondary"):
             self._swipe[key] = SwipeDetector(
                 threshold=g.swipe_threshold,
@@ -115,7 +154,11 @@ class GestureRecognizer:
                 cooldown_ms=g.swipe_cooldown_ms,
             )
             self._rotation[key] = WristRotationDetector(degrees_per_step=g.rotation_degrees_per_step)
-            self._scroll[key] = ScrollDetector(gain=g.scroll_gain, axis_lock=g.scroll_axis_lock)
+            # A wheel tick per 0.17 of the frame (gain 6) needed a huge hand sweep
+            # before anything scrolled at all, so two-finger scrolling felt dead.
+            self._scroll[key] = ScrollDetector(
+                gain=max(8.0, float(g.scroll_gain) * 4.0), axis_lock=g.scroll_axis_lock
+            )
         self._palm_hold.hold_ms = float(GESTURES["secondary_open_palm_hold"].params.get("hold_ms", 1200))
         self._palm_hold.confidence_min = conf
         self._zoom.min_delta = float(GESTURES["dual_zoom"].params.get("min_delta", 0.02))
@@ -136,7 +179,12 @@ class GestureRecognizer:
         action = self._action(name)
         for e in events:
             if e.action is None and action is not None:
-                e.action = action.command or action.button or action.kind
+                # Only mouse gestures are identified by their button; a scroll or
+                # key gesture must not be reported as "left", which is the kind of
+                # mislabelling that made a two-finger scroll look like a click.
+                e.action = action.command or (
+                    action.button if action.kind == "mouse" else action.kind
+                )
                 e.detail.setdefault("action_spec", action)
 
     def process(self, result: TrackingResult, t_ms: float) -> GestureOutput:
@@ -164,12 +212,12 @@ class GestureRecognizer:
 
         events: list[GestureEvent] = []
         if primary:
+            self._last_primary_at = t_ms
             events += self._process_primary(metrics["primary"], t_ms, out, primary.handedness.value)
         else:
-            # Hand left the frame mid-drag: release immediately, never leave the
-            # button stuck down.
-            events += self._drop_primary(t_ms)
-            self.static.state_for("primary").pinch_index.reset()
+            # A single missing frame must not tear down a click or a drag; only a
+            # hand that is really gone releases the held button.
+            events += self._lost_primary(t_ms, out)
 
         if secondary:
             events += self._process_secondary(metrics["secondary"], t_ms, out, dt_s, secondary.handedness.value)
@@ -218,10 +266,22 @@ class GestureRecognizer:
         for n in names:
             out.detected[n] = True
         out.pinch_progress = self.static.state_for("primary").pinch_index.progress
+        out.pinch_middle_progress = self.static.state_for("primary").pinch_middle.progress
 
         # -- click / double-click / drag ---------------------------------
-        anchor = m.palm_center
-        click_events = self.click.update(st.pinch_index, t_ms, anchor, conf, hand)
+        # The click must be measured at the point the pointer is drawn at. Using
+        # the palm centre here made the pointer jump down and sideways the moment
+        # a pinch started, and the click was injected at that wrong point.
+        pos = self._anchor(m, st)
+        was_pressed = self.click.pressed
+        click_events = self.click.update(st.pinch_index, t_ms, pos, conf, hand)
+        if self.click.pressed:
+            self._pin_pos = self.click.press_pos if not self.click.dragging else pos
+        elif was_pressed:
+            # Released this frame: hold the pointer where it was for the click.
+            self._hold_pos = self._pin_pos or pos
+            self._hold_until = t_ms + PRESS_HOLD_MS
+            self._pin_pos = None
         self._emit(click_events, "primary_pinch")
         events += click_events
 
@@ -232,7 +292,13 @@ class GestureRecognizer:
         palm = self._channels["primary_open_palm"].update(st.open_palm, conf, t_ms)
         self._emit(palm, "primary_open_palm")
         events += palm
-        if st.open_palm and self.click.dragging:
+        # End a drag on a *confirmed* open palm (the channel is debounced), never
+        # on one noisy frame: that single frame is what dropped drags while the
+        # pinch was still held.
+        if self._channels["primary_open_palm"].active and self.click.dragging:
+            self._hold_pos = pos
+            self._hold_until = t_ms + PRESS_HOLD_MS
+            self._pin_pos = None
             self.click.reset()
             events.append(GestureEvent("primary_drag", "end", hand, conf, action="drag_end"))
 
@@ -268,14 +334,51 @@ class GestureRecognizer:
         events += two
 
         # -- cursor movement ---------------------------------------------
-        out.cursor_pos = self._anchor(m, st)
+        # Hold the pointer still for the duration of a press that has not become a
+        # drag. A hand always drifts a little while pinching, and without this the
+        # click lands next to what the user aimed at.
+        if self.click.pressed and not self.click.dragging and self.click.press_pos is not None:
+            pos = self.click.press_pos
+            out.cursor_hold = True
+        elif self._hold_pos is not None:
+            if t_ms <= self._hold_until:
+                pos = self._hold_pos
+                out.cursor_hold = True
+            else:
+                self._hold_pos = None
+        out.cursor_pos = pos
         paused_pose = st.fist or st.open_palm
         out.cursor_move = bool(out.cursor_pos is not None and not paused_pose)
         out.precision = self.precision
         return events
 
+    def _lost_primary(self, t_ms: float, out: GestureOutput) -> list[GestureEvent]:
+        """The primary hand was not detected in this frame.
+
+        Detection drops out for a frame or two all the time (fast motion, a turned
+        wrist, a hand passing behind another). While a press or drag is live and
+        the gap is short, the pointer simply stays where it was; only a real loss
+        releases the button.
+        """
+        recent = (
+            self._last_primary_at is not None
+            and (t_ms - self._last_primary_at) <= HAND_LOST_GRACE_MS
+        )
+        if recent and (self.click.pressed or self.click.dragging):
+            held = self._pin_pos or self.click.press_pos
+            out.cursor_pos = held
+            out.cursor_move = held is not None
+            out.cursor_hold = held is not None
+            return []
+        events = self._drop_primary(t_ms)
+        self.static.state_for("primary").pinch_index.reset()
+        self.static.state_for("primary").pinch_middle.reset()
+        self._last_primary_at = None
+        return events
+
     def _drop_primary(self, t_ms: float) -> list[GestureEvent]:
         events: list[GestureEvent] = []
+        self._reset_anchor()
         if self.click.dragging:
             events.append(GestureEvent("primary_drag", "end", "", 0.0, action="drag_end"))
         self.click.reset()
@@ -283,17 +386,58 @@ class GestureRecognizer:
             events += ch.force_release(t_ms)
         return events
 
+    def _reset_anchor(self) -> None:
+        self._anchor_mode = "palm"
+        self._anchor_mode_run = 0
+        self._anchor_last = None
+        self._anchor_from = None
+        self._anchor_blend = 1.0
+        self._pin_pos = None
+        self._hold_pos = None
+        self._hold_until = 0.0
+
     def _anchor(self, m: HandMetrics, st) -> tuple[float, float]:
+        """Pick the point that drives the pointer.
+
+        The index fingertip is the anchor for every aiming pose - pointing,
+        pinching, two fingers up - and it takes effect on the same frame. Anything
+        that delayed or replaced it (a palm-centre anchor, or waiting three frames
+        to switch) moved the pointer by several centimetres exactly when a click
+        started, which is what threw every press off target. Only losing the index
+        tip (a closing fist) is debounced, and glides in, so a marginal "index
+        extended" reading cannot make the pointer flicker.
+        """
         lms: tuple[Landmark, ...] = m.handedness.landmarks
-        if st.pinch_index:
-            # Midpoint of thumb+index tips is stable while pinching, so a click
-            # never drags the pointer sideways.
-            return ((lms[4].x + lms[8].x) * 0.5, (lms[4].y + lms[8].y) * 0.5)
-        if st.point:
-            return (lms[8].x, lms[8].y)
-        if st.two_finger:
-            return ((lms[8].x + lms[12].x) * 0.5, (lms[8].y + lms[12].y) * 0.5)
-        return m.palm_center
+        tip = (lms[8].x, lms[8].y)
+        pointing = bool(
+            st.pinch_index or st.two_finger or st.point or m.fingers["index"].extended
+        )
+        if pointing:
+            self._anchor_mode = "index"
+            self._anchor_mode_run = 0
+            raw = tip
+        else:
+            if self._anchor_mode == "index":
+                self._anchor_mode_run += 1
+                if self._anchor_mode_run >= 3:
+                    self._anchor_mode = "palm"
+                    self._anchor_mode_run = 0
+                    self._anchor_from = self._anchor_last
+                    self._anchor_blend = 0.0
+            raw = tip if self._anchor_mode == "index" else m.palm_center
+
+        if self._anchor_from is not None and self._anchor_blend < 1.0:
+            self._anchor_blend = min(1.0, self._anchor_blend + 0.28)
+            t = self._anchor_blend
+            t = t * t * (3.0 - 2.0 * t)  # smoothstep, no velocity discontinuity
+            raw = (
+                self._anchor_from[0] + (raw[0] - self._anchor_from[0]) * t,
+                self._anchor_from[1] + (raw[1] - self._anchor_from[1]) * t,
+            )
+            if self._anchor_blend >= 1.0:
+                self._anchor_from = None
+        self._anchor_last = raw
+        return raw
 
     # ------------------------------------------------------------------
     def _process_secondary(self, m: HandMetrics, t_ms: float, out: GestureOutput, dt_s: float, hand: str) -> list[GestureEvent]:
@@ -393,6 +537,7 @@ class GestureRecognizer:
         for r in self._rotation.values():
             r.reset()
         self._secondary_lock = False
+        self._reset_anchor()
         return events
 
     def toggle_precision(self) -> bool:

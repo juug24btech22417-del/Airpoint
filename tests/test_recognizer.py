@@ -69,11 +69,41 @@ def test_pinch_produces_single_click():
         out = _frame(rec, i * 33, [pinch])
         events += out.events
     open_hand = make_hand("Right", extended=("index",), pinch_index=0.9)
-    out = _frame(rec, 5 * 33, [open_hand])
-    events += out.events
+    # Release is confirmed over two frames, exactly like a real hand opening.
+    for i in range(5, 8):
+        out = _frame(rec, i * 33, [open_hand])
+        events += out.events
     clicks = [e for e in events if e.action == "left_click"]
     assert len(clicks) == 1
     assert clicks[0].gesture == "primary_pinch"
+
+
+def test_one_frame_pinch_noise_never_clicks():
+    """Landmark jitter crossing the threshold for a single frame is not a pinch."""
+    rec = _rec()
+    clicks = 0
+    for i in range(60):
+        ratio = 0.22 if i % 2 == 0 else 0.62
+        hand = make_hand("Right", extended=("index",), pinch_index=ratio)
+        out = _frame(rec, i * 33, [hand])
+        clicks += sum(1 for e in out.events if e.action in ("left_click", "double_click"))
+    assert clicks == 0
+
+
+def test_hovering_index_finger_never_clicks():
+    rec = _rec()
+    clicks = 0
+    for i in range(60):
+        hand = make_hand("Right", extended=("index",), pinch_index=0.45)
+        out = _frame(rec, i * 33, [hand])
+        clicks += sum(1 for e in out.events if e.action in ("left_click", "double_click"))
+    assert clicks == 0
+
+
+def test_loose_saved_pinch_thresholds_are_clamped():
+    rec = _rec(pinch_close=0.62, pinch_open=0.80)
+    assert rec.settings.pinch_close <= 0.34
+    assert rec.settings.pinch_open > rec.settings.pinch_close
 
 
 def test_pinch_held_beyond_practice_window_is_not_a_flood_of_clicks():
@@ -197,7 +227,11 @@ def test_hand_leaving_frame_during_drag_ends_drag():
     moved = make_hand("Right", centre=(0.7, 0.5), extended=("index",), pinch_index=0.10)
     out = _frame(rec, 400, [moved])
     assert any(e.action == "drag_start" for e in out.events)
+    # One dropped detection frame is noise, not a release: the drag survives it.
     out = _frame(rec, 433, [])
+    assert not any(e.action == "drag_end" for e in out.events)
+    # A hand that is really gone (past the grace window) drops the button.
+    out = _frame(rec, 800, [])
     assert any(e.action == "drag_end" for e in out.events)
 
 
