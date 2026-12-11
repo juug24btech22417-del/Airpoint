@@ -81,6 +81,21 @@ def test_one_euro_follows_large_step():
     assert value > 400
 
 
+def test_landmark_noise_does_not_shake_a_still_pointer():
+    """Noise spikes used to unlock the filter's fast path, so a still hand left
+    the pointer shimmering by ~11 px instead of sitting on the target."""
+    import random
+
+    random.seed(11)
+    s = CursorSmoother(min_cutoff=1.1, beta=0.045)
+    xs = []
+    for i in range(140):
+        x, _ = s.filter(1000.0 + random.gauss(0.0, 5.0), 500.0, i / 30.0)
+        if i > 25:
+            xs.append(x)
+    assert max(xs) - min(xs) < 9.0
+
+
 def test_kalman_tracks_ramp():
     k = Kalman1D(process_noise=20.0, measure_noise=2.0)
     out = 0.0

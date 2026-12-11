@@ -159,6 +159,25 @@ right-click and scroll the recogniser really produced, newest last.
   off in the same direction, run Calibration (Range): the pointer maps the calibrated
   region to the screen.
 
+## How accurate is the pointer?
+
+In absolute mode the pointer sits on the mapped fingertip with **no offset**: a settled
+pointer is within a pixel of the point the calibration region maps to, and a press does
+not move it at all - the click is injected at the exact pixel you were looking at. The
+practice pad and the real desktop use the same pipeline, so what you score here is what
+Windows receives.
+
+What still limits precision is your hand, not the mapping:
+
+- **Aim, then pinch.** The pointer only freezes when the pinch is recognised; pinching
+  while the circle is still travelling freezes it wherever it had got to.
+- **Precision mode** (thumb up, or the toggle in Hand Control) scales movement to 45%
+  around the pointer. Use it for small targets; it is the fastest way to gain precision.
+- **Smoothing** (Hand Control) trades stability for lag. Lower *Smoothing baseline* for
+  a steadier pointer; raise it if the pointer feels behind your hand.
+- **Light** matters more than any setting: dim, back-lit rooms make MediaPipe jitter by
+  several pixels, and no filter can tell that noise from a real movement.
+
 ## Practice feels jerky, or a control does not react
 
 - The pad cursor runs at ~30 Hz from the real inference thread. If it still stutters, the

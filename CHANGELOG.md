@@ -7,6 +7,11 @@ semantic versioning.
 ## [Unreleased]
 
 ### Fixed
+- **The pointer shimmered by up to ~11 px while the hand was still.** Landmark noise
+  is a few pixels per frame, i.e. over a hundred px/s, so it kept unlocking the One Euro
+  filter's fast path and the pointer followed the noise. Speeds below 45 px/s no longer
+  raise the cutoff: jitter is now ~7 px peak-to-peak under the same noise, with only
+  0.5 px of extra lag on a slow deliberate move.
 - **Right-click (thumb + middle) never fired.** The threshold was 0.28 palm units, but
   a real thumb touches the *pad* of the middle finger, never its tip landmark, so the
   reported gap sits at 0.30-0.45 and the pose was always just outside the band. The

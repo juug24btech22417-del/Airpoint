@@ -157,6 +157,20 @@ def test_pointer_holds_still_while_a_pinch_is_pressed(backend):
     assert max(abs(p[1] - held[0][1]) for p in held) < 1e-6, positions
 
 
+def test_pointer_lands_exactly_on_the_mapped_fingertip():
+    """No offset, no shrinkage: a settled pointer sits on the mapped point."""
+    from airpoint.cursor.controller import CursorController
+    from airpoint.cursor.screen_mapping import Monitor, ScreenMapper
+
+    mapper = ScreenMapper([Monitor(0, "P", 0, 0, 1920, 1080, True)])
+    ctrl = CursorController(mapper=mapper)
+    for i in range(40):
+        target = ctrl.update((0.60, 0.40), 33.0 * i)
+    want = mapper.map(0.60, 0.40)
+    assert abs(target.x - want[0]) < 0.6, (target.x, want[0])
+    assert abs(target.y - want[1]) < 0.6, (target.y, want[1])
+
+
 def test_a_press_freezes_the_pointer_where_it_is_drawn():
     """The click must be injected at the pixel the user is looking at.
 

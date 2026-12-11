@@ -43,14 +43,25 @@ class OneEuroFilter:
     min_cutoff: baseline cutoff in Hz. Lower = smoother but laggier at rest.
     beta: speed coefficient. Higher = less lag during fast movement.
     d_cutoff: cutoff for the derivative estimate.
+    speed_floor: speeds below this (px/s) do not raise the cutoff. Landmark
+        noise at rest is a few pixels per frame, i.e. over a hundred px/s, so
+        without a floor every wobble unlocked the fast path and the pointer
+        shimmered by ~10 px while the hand was still - the opposite of precise.
     """
 
-    __slots__ = ("min_cutoff", "beta", "d_cutoff", "_x", "_dx", "_t_prev")
+    __slots__ = ("min_cutoff", "beta", "d_cutoff", "speed_floor", "_x", "_dx", "_t_prev")
 
-    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.04, d_cutoff: float = 1.0) -> None:
+    def __init__(
+        self,
+        min_cutoff: float = 1.2,
+        beta: float = 0.04,
+        d_cutoff: float = 1.0,
+        speed_floor: float = 0.0,
+    ) -> None:
         self.min_cutoff = min_cutoff
         self.beta = beta
         self.d_cutoff = d_cutoff
+        self.speed_floor = max(0.0, float(speed_floor))
         self._x = LowPass()
         self._dx = LowPass()
         self._t_prev: float | None = None
@@ -75,7 +86,8 @@ class OneEuroFilter:
         prev = self._x.y if self._x.initialized else x
         dx = (x - prev) / dt
         dx_hat = self._dx.filter(dx, _alpha(self.d_cutoff, dt))
-        cutoff = self.min_cutoff + self.beta * abs(dx_hat)
+        speed = max(0.0, abs(dx_hat) - self.speed_floor)
+        cutoff = self.min_cutoff + self.beta * speed
         return self._x.filter(x, _alpha(cutoff, dt))
 
 
@@ -133,9 +145,10 @@ class CursorSmoother:
         beta: float = 0.045,
         use_kalman: bool = False,
         tremor: float = 0.0,
+        speed_floor: float = 45.0,
     ) -> None:
-        self.fx = OneEuroFilter(min_cutoff, beta)
-        self.fy = OneEuroFilter(min_cutoff, beta)
+        self.fx = OneEuroFilter(min_cutoff, beta, speed_floor=speed_floor)
+        self.fy = OneEuroFilter(min_cutoff, beta, speed_floor=speed_floor)
         self.kx = Kalman1D() if use_kalman else None
         self.ky = Kalman1D() if use_kalman else None
         self.tremor = max(0.0, tremor)
