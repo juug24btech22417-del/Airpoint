@@ -157,6 +157,28 @@ def test_pointer_holds_still_while_a_pinch_is_pressed(backend):
     assert max(abs(p[1] - held[0][1]) for p in held) < 1e-6, positions
 
 
+def test_a_press_freezes_the_pointer_where_it_is_drawn():
+    """The click must be injected at the pixel the user is looking at.
+
+    Gliding the pointer onto the raw fingertip during the press moved it a few
+    pixels in the direction the hand was travelling, which is the residual
+    "drift down" that made clicks land beside the target.
+    """
+    from airpoint.cursor.controller import CursorController
+    from airpoint.cursor.screen_mapping import Monitor, ScreenMapper
+
+    ctrl = CursorController(mapper=ScreenMapper([Monitor(0, "P", 0, 0, 1920, 1080, True)]))
+    ctrl.update((0.5, 0.5), 0)
+    before = (ctrl.state.x, ctrl.state.y)
+    target = ctrl.update((0.64, 0.64), 40, hold=True)
+    assert target is not None
+    assert (ctrl.state.x, ctrl.state.y) == before
+    assert (round(target.x), round(target.y)) == (round(before[0]), round(before[1]))
+    # And it starts following again as soon as the press ends.
+    ctrl.update((0.64, 0.64), 80)
+    assert (ctrl.state.x, ctrl.state.y) != before
+
+
 def test_pointer_follows_again_once_dragging(backend):
     rec = GestureRecognizer(backend.settings.gestures)
     last = None
@@ -171,6 +193,26 @@ def test_middle_pinch_is_a_right_click(backend):
     hands = [make_hand("Right", pinch_middle=0.10) for _ in range(6)]
     hands += [make_hand("Right") for _ in range(3)]
     assert "right" in [e[0] for e in _practice(backend, hands)]
+
+
+def test_right_click_survives_a_thumb_on_the_middle_finger_pad(backend):
+    """A real thumb touches the middle finger's pad, never its tip landmark, so
+    the tip centres stay ~0.3-0.4 palm units apart. The old 0.28 threshold made
+    right-click impossible for an actual hand."""
+    hands = [make_hand("Right", extended=("index", "middle"), pinch_middle=0.40)
+             for _ in range(8)]
+    hands += [make_hand("Right", extended=("index", "middle")) for _ in range(4)]
+    assert "right" in [e[0] for e in _practice(backend, hands)]
+
+
+def test_double_pinch_at_a_human_speed_double_clicks(backend):
+    """Two pinches half a second apart are a double click, not two singles."""
+    pinch = make_hand("Right", extended=("index",), pinch_index=0.10)
+    open_hand = make_hand("Right", extended=("index",), pinch_index=0.9)
+    hands = [pinch] * 6 + [open_hand] * 8 + [pinch] * 6 + [open_hand] * 8
+    actions = [e[0] for e in _practice(backend, hands)]
+    assert actions.count("double") == 1, actions
+    assert "left" not in actions, actions
 
 
 def test_two_finger_motion_scrolls(backend):

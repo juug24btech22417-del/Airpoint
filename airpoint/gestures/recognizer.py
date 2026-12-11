@@ -23,7 +23,13 @@ from airpoint.gestures.dynamic_gestures import (
 from airpoint.gestures.facial_gestures import FacialGestureDetector
 from airpoint.gestures.state_machine import ChannelConfig, ClickIntent, GestureChannel, HoldChannel
 from airpoint.gestures.static_gestures import StaticClassifier
-from airpoint.tracking.hand_geometry import HandMetrics, compute_metrics, safe_pinch_thresholds
+from airpoint.tracking.hand_geometry import (
+    PINCH_MIDDLE_CLOSE_MAX,
+    PINCH_MIDDLE_OPEN_MAX,
+    HandMetrics,
+    compute_metrics,
+    safe_pinch_thresholds,
+)
 
 log = logging.getLogger(__name__)
 
@@ -134,12 +140,26 @@ class GestureRecognizer:
         # clicking everything it passes over.
         close, open_ = safe_pinch_thresholds(g.pinch_close, g.pinch_open)
         g.pinch_close, g.pinch_open = close, open_
-        mid_close, mid_open = safe_pinch_thresholds(g.middle_pinch_close, g.middle_pinch_open)
+        mid_close, mid_open = safe_pinch_thresholds(
+            g.middle_pinch_close,
+            g.middle_pinch_open,
+            close_max=PINCH_MIDDLE_CLOSE_MAX,
+            open_max=PINCH_MIDDLE_OPEN_MAX,
+        )
+        # Saved settings from before this fix carry the old 0.28/0.46 pair, which a
+        # real thumb-on-middle pinch never reaches. Treat that exact pair as
+        # "never tuned" and widen it instead of leaving right-click dead.
+        if mid_close <= 0.285 and mid_open <= 0.47:
+            mid_close, mid_open = (0.45, 0.65)
         g.middle_pinch_close, g.middle_pinch_open = mid_close, mid_open
         self.static.state_for("primary").configure("index", close, open_)
         self.static.state_for("primary").configure("middle", mid_close, mid_open)
         self.click.tap_max_ms = 320.0
-        self.click.double_click_ms = g.double_click_ms
+        # Floored for saved settings: 420 ms cannot fit two confirmed pinch
+        # cycles, so every double click was reported as two single clicks.
+        if float(g.double_click_ms) < 650.0:
+            g.double_click_ms = 650.0
+        self.click.double_click_ms = float(g.double_click_ms)
         self.click.drag_hold_ms = max(220.0, float(g.drag_hold_ms))
         # Floor the drag distance: saved settings from before this fix carry 0.018,
         # which is less than the drift of a hand holding a pinch, so every click

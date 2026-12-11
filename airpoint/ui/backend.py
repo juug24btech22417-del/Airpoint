@@ -665,14 +665,15 @@ class Backend(QObject):
 
                 b = self.engine.mapper.bounds_for(self.settings.cursor.monitor_target)
                 cursor = self.engine.cursor.state
+                # Take the position *first*, so an event is reported at the pixel
+                # the pointer is drawn at on this frame instead of the previous
+                # one. One frame of lag is enough to miss a target at the edge.
+                if cursor.initialized:
+                    state["has_cursor"] = True
+                    state["x"] = round((cursor.x - b.left) / max(1, b.width), 4)
+                    state["y"] = round((cursor.y - b.top) / max(1, b.height), 4)
                 x = float(state.get("x", 0.5))
                 y = float(state.get("y", 0.5))
-                if cursor.initialized:
-                    x = round((cursor.x - b.left) / max(1, b.width), 4)
-                    y = round((cursor.y - b.top) / max(1, b.height), 4)
-                    state["has_cursor"] = True
-                    state["x"] = x
-                    state["y"] = y
 
                 for event in out.events:
                     action = event.action or ""

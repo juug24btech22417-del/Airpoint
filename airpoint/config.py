@@ -117,12 +117,12 @@ class GestureSettings(_Serialisable):
     confidence_min: float = 0.45
     pinch_close: float = 0.30
     pinch_open: float = 0.48
-    middle_pinch_close: float = 0.28
-    middle_pinch_open: float = 0.46
+    middle_pinch_close: float = 0.45
+    middle_pinch_open: float = 0.65
     click_min_press_ms: float = 90.0     # shorter presses are noise, never clicks
     drag_hold_ms: float = 300.0
     drag_min_distance: float = 0.05
-    double_click_ms: float = 420.0
+    double_click_ms: float = 700.0
     scroll_gain: float = 6.0
     scroll_axis_lock: float = 1.3
     swipe_threshold: float = 0.13

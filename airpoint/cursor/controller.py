@@ -81,6 +81,7 @@ class CursorController:
         monitor_index: int | None = None,
         screen_space: bool = False,
         predict: bool = True,
+        hold: bool = False,
     ) -> CursorTarget | None:
         """Advance the cursor from a normalized camera position.
 
@@ -88,10 +89,27 @@ class CursorController:
         position (head control) instead of a camera-space point. ``predict=False``
         suppresses the velocity lead, which is what a pinned pointer needs: while
         a click is being pressed the pointer must sit exactly on the aim point.
+
+        ``hold=True`` freezes the pointer exactly where it is drawn. Feeding the
+        raw fingertip through the smoother during a press moved the pointer a few
+        pixels past what the user was aiming at, so the click landed next to the
+        target even though nothing jumped. A press is a button, not a move: the
+        click is injected at the pixel the user saw.
         """
         if position is None or not move:
             self._prev_norm = position
             return None
+
+        if hold and self.state.initialized:
+            self._last_t = t_ms
+            self._px_velocity = (0.0, 0.0)
+            return CursorTarget(
+                x=self.state.x,
+                y=self.state.y,
+                monitor=monitor_index or 0,
+                owner=owner,
+                precision=precision,
+            )
 
         s = self.settings
         dt_s = 0.0 if self._last_t is None else max(1e-3, (t_ms - self._last_t) / 1000.0)

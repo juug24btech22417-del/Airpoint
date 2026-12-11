@@ -147,7 +147,8 @@ Flickable {
             }
         } else if (action === "scroll") {
             page.scrollEvents += 1
-            var step = value * 26
+            if (value === 0) return
+            var step = Math.max(24, Math.abs(value) * 56) * (value > 0 ? 1 : -1)
             listFlick.contentY = Math.max(0,
                 Math.min(listFlick.contentHeight - listFlick.height,
                          listFlick.contentY - step))
@@ -482,7 +483,7 @@ Flickable {
                             width: listFlick.width
                             spacing: 4
                             Repeater {
-                                model: 26
+                                model: 100
                                 delegate: Rectangle {
                                     required property int index
                                     width: listColumn.width
@@ -500,6 +501,19 @@ Flickable {
                                 }
                             }
                         }
+                    }
+                    // Position indicator: a hundred rows only prove scrolling
+                    // works if you can see where in the list you are.
+                    Rectangle {
+                        width: 3
+                        radius: 1.5
+                        color: page.scrollEvents > 0 ? Theme.accent : Theme.muted
+                        opacity: 0.6
+                        x: parent.width - 6
+                        height: Math.max(16, listFlick.height * listFlick.height
+                                          / Math.max(1, listFlick.contentHeight))
+                        y: 3 + (listFlick.height - height - 6)
+                           * (listFlick.contentY / Math.max(1, listFlick.contentHeight - listFlick.height))
                     }
                     Text {
                         anchors.top: parent.top

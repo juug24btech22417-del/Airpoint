@@ -167,8 +167,8 @@ Flickable {
 
                 label: "Double-click window"
                 description: "Two pinches closer than this count as a double click."
-                from: 220; to: 700; stepSize: 10
-                value: page.gestures.double_click_ms || 420
+                from: 450; to: 1000; stepSize: 10
+                value: page.gestures.double_click_ms || 700
                 suffix: " ms"
                 onEdited: (v) => page.backend.setSetting("gestures", "double_click_ms", v)
             }

@@ -119,8 +119,20 @@ PINCH_CLOSE_MAX = 0.34
 PINCH_OPEN_MAX = 0.80
 PINCH_MIN_GAP = 0.12
 
+# The thumb reaches the *pad* of the middle finger, never its tip: MediaPipe
+# reports joint centres, so a real thumb-middle pinch still leaves the two tip
+# landmarks 0.30-0.45 palm units apart. Clamping the index band on it made
+# right-click impossible.
+PINCH_MIDDLE_CLOSE_MAX = 0.50
+PINCH_MIDDLE_OPEN_MAX = 0.80
 
-def safe_pinch_thresholds(close: float, open_: float) -> tuple[float, float]:
+
+def safe_pinch_thresholds(
+    close: float,
+    open_: float,
+    close_max: float = PINCH_CLOSE_MAX,
+    open_max: float = PINCH_OPEN_MAX,
+) -> tuple[float, float]:
     """Clamp pinch thresholds to a band where only a deliberate pinch fires."""
     try:
         c = float(close)
@@ -129,8 +141,8 @@ def safe_pinch_thresholds(close: float, open_: float) -> tuple[float, float]:
         c, o = PINCH_CLOSED, PINCH_OPEN
     if not (c == c and o == o):  # NaN guard
         c, o = PINCH_CLOSED, PINCH_OPEN
-    c = min(max(c, 0.06), PINCH_CLOSE_MAX)
-    o = min(max(o, c + PINCH_MIN_GAP), PINCH_OPEN_MAX)
+    c = min(max(c, 0.06), close_max)
+    o = min(max(o, c + PINCH_MIN_GAP), open_max)
     return (round(c, 3), round(o, 3))
 
 

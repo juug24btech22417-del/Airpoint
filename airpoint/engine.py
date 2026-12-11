@@ -449,9 +449,11 @@ class AirpointEngine:
                 target = self.cursor.update(
                     out.cursor_pos, now, move=True, precision=out.precision,
                     owner=CursorOwner.HAND, monitor_index=self.settings.cursor.monitor_target,
-                    # Never add lead to a pinned pointer: the small overshoot is
-                    # what made a click land past the thing that was aimed at.
+                    # Never add lead to a pinned pointer, and freeze it outright:
+                    # a press must not move the pointer even onto its own pin, or
+                    # the click lands a few pixels off what the user aimed at.
                     predict=not out.cursor_hold,
+                    hold=out.cursor_hold,
                 )
         elif owner is CursorOwner.HEAD:
             if self.settings.head.mode == "absolute" and head_norm is not None:
