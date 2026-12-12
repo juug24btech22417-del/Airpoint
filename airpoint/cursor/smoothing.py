@@ -49,7 +49,7 @@ class OneEuroFilter:
         shimmered by ~10 px while the hand was still - the opposite of precise.
     """
 
-    __slots__ = ("min_cutoff", "beta", "d_cutoff", "speed_floor", "_x", "_dx", "_t_prev")
+    __slots__ = ("min_cutoff", "beta", "d_cutoff", "speed_floor", "_x", "_dx", "_t_prev", "_raw_prev")
 
     def __init__(
         self,
@@ -65,11 +65,13 @@ class OneEuroFilter:
         self._x = LowPass()
         self._dx = LowPass()
         self._t_prev: float | None = None
+        self._raw_prev: float | None = None
 
     def reset(self, value: float | None = None, t: float = 0.0) -> None:
         self._x.reset()
         self._dx.reset()
-        self._t_prev = t
+        self._raw_prev = value
+        self._t_prev = t if value is not None else None
         if value is not None:
             self._x.filter(value, 1.0)
 
@@ -83,8 +85,8 @@ class OneEuroFilter:
             self._t_prev = t
         dt = min(max(dt, 1e-4), 0.2)  # ignore stalls and timestamp regressions
 
-        prev = self._x.y if self._x.initialized else x
-        dx = (x - prev) / dt
+        dx = 0.0 if self._raw_prev is None else (x - self._raw_prev) / dt
+        self._raw_prev = x
         dx_hat = self._dx.filter(dx, _alpha(self.d_cutoff, dt))
         speed = max(0.0, abs(dx_hat) - self.speed_floor)
         cutoff = self.min_cutoff + self.beta * speed
@@ -145,7 +147,7 @@ class CursorSmoother:
         beta: float = 0.045,
         use_kalman: bool = False,
         tremor: float = 0.0,
-        speed_floor: float = 45.0,
+        speed_floor: float = 65.0,
     ) -> None:
         self.fx = OneEuroFilter(min_cutoff, beta, speed_floor=speed_floor)
         self.fy = OneEuroFilter(min_cutoff, beta, speed_floor=speed_floor)

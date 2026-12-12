@@ -135,15 +135,20 @@ right-click and scroll the recogniser really produced, newest last.
 - **Nothing appears when I pinch.** A click fires when the pinch is *released*, so pinch
   over the target and open your fingers. Watch **Index pinch %**: it should rise while
   you pinch and fall when you open. If it never rises, the pinch is not being detected -
-  re-run the Pinch calibration.
+  re-run the Pinch calibration. A tap may be quick: presses shorter than 60 ms are the
+  only ones discarded, so a short tap is a real click.
 - **Right-click does nothing.** Watch **middle pinch %** while pinching thumb + middle;
   if it stays low, the middle fingertip has not come near the thumb. Let the middle
   finger curl so its tip meets the thumb pad - you do not need to touch the very tip,
-  the detector allows about 4 cm between the two landmarks. A right-click fires once,
-  on the press, so a single pinch is enough.
+  the detector allows about 4 cm between the two landmarks. A right-click also fires on
+  the *closing movement* itself (the thumb coming down onto the middle finger by 10% of
+  a palm within a fifth of a second) while the index stays extended, so a pinch that
+  stops slightly short still registers. It fires once, on the press.
 - **Double-click does nothing.** The two pinches must be released within about half a
   second of each other (the **Double-click window** in Hand Control, 500 ms by default).
-  Two slow, deliberate clicks stay two single clicks, which is also what Windows does.
+  If your pair is slower than Windows' own double-click time, the app now injects the
+  second one as a real double click instead of relying on Windows to pair it, so the
+  double still happens. Two clicks further apart than the window stay two singles.
 - **The dragged window will not stop.** It drops when the drag ends: open your fingers,
   or take your hand out of the frame. If the window still follows the pointer, stop and
   restart Practice.
@@ -151,8 +156,11 @@ right-click and scroll the recogniser really produced, newest last.
   move the hand up or down; the list needs about 4% of the camera frame per wheel tick.
   The practice list holds 100 rows and its scroll bar shows where in the list you are,
   so a few ticks are clearly visible.
-- **Everything is a drag.** Dragging needs the pinch held while the hand travels ~5% of
-  the frame; smaller movements stay clicks.
+- **Everything is a drag.** Dragging needs the pinch held while the **palm** travels
+  4% of the frame; the fingertip moving as the pinch closes does not count any more,
+  which is what used to turn a held click into a drag that grabbed the window under the
+  pointer. The drag also starts on the pixel the pointer is already on, so nothing jumps
+  when it engages.
 - **The click lands next to the bubble.** A press freezes the pointer exactly where it
   is drawn - it does not glide onto the raw fingertip any more - and the click is sent at
   that pixel, so pinch with the pointer circle on the target. If it lands consistently
@@ -199,8 +207,10 @@ a second, or when input is released by Pause / the emergency hotkey. If your han
 on its own - for example because it turns edge-on to the camera - re-run Pinch
 calibration so the thresholds match the pose it sees.
 
-A drag also needs `drag_hold_ms` (300 ms default) *and* ~5% of frame travel first;
-anything smaller stays a click.
+A drag also needs `drag_hold_ms` (300 ms default) *and* ~4% of palm travel first;
+anything smaller stays a click. The travel is measured on the palm, so the finger
+movement of the pinch itself can never start a drag, and the drag begins on the pixel
+the pointer is pinned to rather than jumping to the fingertip.
 
 ## Emergency hotkey does not work
 

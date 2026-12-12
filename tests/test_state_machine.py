@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from airpoint.gestures.state_machine import (
     ChannelConfig,
     ClickIntent,
@@ -9,6 +11,42 @@ from airpoint.gestures.state_machine import (
     HoldChannel,
     Phase,
 )
+
+
+def test_drag_needs_palm_motion_not_fingertip_motion():
+    """Closing a pinch moves the index tip a few percent on its own. Measuring the
+    drag there turned every held click into a drag that grabbed the window under
+    the pointer."""
+    intent = ClickIntent()
+    palm = (0.50, 0.60)
+    intent.update(True, 0.0, (0.50, 0.50), 0.9, "Right", motion=palm)
+    actions = []
+    for i in range(1, 20):
+        tip = (0.50 + 0.004 * i, 0.50 + 0.002 * i)  # ~8% of tip travel, palm still
+        actions += [e.action for e in intent.update(True, 40.0 * i, tip, 0.9, "Right", motion=palm)]
+    assert "drag_start" not in actions
+
+    actions = []
+    for i in range(1, 6):
+        moved = (0.50 + 0.02 * i, 0.60)
+        actions += [e.action for e in intent.update(True, 800 + 40.0 * i, tip, 0.9, "Right", motion=moved)]
+    assert "drag_start" in actions
+
+
+def test_a_drag_starts_on_the_pinned_pixel():
+    intent = ClickIntent()
+    intent.drag_min_distance = 0.04
+    intent.drag_hold_ms = 200
+    intent.update(True, 0.0, (0.42, 0.31), 0.9, "Right", motion=(0.50, 0.60))
+    started = None
+    for i in range(1, 8):
+        motion = (0.50 + 0.02 * i, 0.60)
+        for event in intent.update(True, 40.0 * i, (0.42 + 0.01 * i, 0.31), 0.9, "Right", motion=motion):
+            if event.action == "drag_start":
+                started = i
+    assert started is not None
+    assert intent.drag_position((0.50 + 0.02 * started, 0.60)) == pytest.approx((0.42, 0.31))
+    assert intent.drag_position((0.50 + 0.02 * started + 0.05, 0.60))[0] == pytest.approx(0.47)
 
 
 def test_activation_requires_sustained_condition():

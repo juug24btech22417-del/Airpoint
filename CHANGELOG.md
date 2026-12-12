@@ -6,7 +6,34 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+- **Full screen practice.** The practice page has a Full screen button that gives the
+  pad the whole display (Esc, or leaving the page, returns the window to the size and
+  position it had). The targets scale with the pad, so a bigger pad is also easier to
+  hit.
+- **The practice targets are bubbles that burst.** A real click or double-click pops
+  the bubble you aimed at (it comes back half a second later) and Reset scores brings
+  all five straight back. The hit area follows the drawn bubble, so a click that looks
+  like it is on the edge counts as a hit.
+
 ### Fixed
+- **Hovering near a window dragged it.** A drag was measured on the index fingertip,
+  which moves several percent on its own while a pinch closes - so any click that was
+  held for a moment became a drag, the pointer then jumped to the live fingertip and
+  grabbed whatever was under it. Drags are now measured on the palm (immune to the
+  pinch), start after 4% of palm travel, and begin on the pixel the pointer is already
+  pinned to, so nothing jumps when the drag engages.
+- **Quick taps did nothing.** Presses shorter than 90 ms were discarded as noise, which
+  silently swallowed fast taps. The floor is 60 ms now (the pinch detector already needs
+  two confirming frames), so a quick pinch bursts a bubble.
+- **A double click arrived as two single clicks.** Windows only pairs two injected clicks
+  inside its own DoubleClickTime; a slower pair stayed two singles forever. The second
+  pinch of a pair is now injected as a real double click whenever the gap is too long for
+  Windows to pair, and stays a single when Windows will pair it (so never three clicks).
+- **Right-click missed a pinch that stopped slightly short.** A thumb closing onto the
+  middle finger by 10% of a palm within 200 ms now fires the right click even if it does
+  not reach the static threshold, while the index stays extended so a closing fist can
+  never right-click.
 - **The pointer shimmered by up to ~11 px while the hand was still.** Landmark noise
   is a few pixels per frame, i.e. over a hundred px/s, so it kept unlocking the One Euro
   filter's fast path and the pointer followed the noise. Speeds below 45 px/s no longer

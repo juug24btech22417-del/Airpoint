@@ -194,13 +194,39 @@ def test_a_press_freezes_the_pointer_where_it_is_drawn():
 
 
 def test_pointer_follows_again_once_dragging(backend):
+    """A drag moves the pointer with the hand, from the pixel it was pinned to."""
     rec = GestureRecognizer(backend.settings.gestures)
-    last = None
-    for i in range(12):
-        hand = make_hand("Right", centre=(0.35 + 0.03 * i, 0.55), pinch_index=0.10)
+    seen = []
+    for i in range(16):
+        hand = make_hand("Right", centre=(0.35 + 0.02 * i, 0.55), pinch_index=0.10)
         out = rec.process(make_result([hand]), 40.0 * i)
-        last = out.cursor_pos
-    assert last is not None and last[0] > 0.45, last
+        seen.append((out.cursor_pos, rec.click.dragging))
+    first = next(i for i, (_, dragging) in enumerate(seen) if dragging)
+    before, at = seen[first - 1][0], seen[first][0]
+    # No jump when the drag is confirmed: it starts where the pointer already is.
+    assert math.hypot(at[0] - before[0], at[1] - before[1]) < 0.01, (before, at)
+    # And afterwards it follows the palm one to one.
+    assert seen[-1][0][0] > at[0] + 0.02, (at, seen[-1][0])
+
+
+def test_a_quick_tap_is_a_click(backend):
+    """The old 90 ms press floor swallowed every quick tap, so bubbles never burst."""
+    pinch = make_hand("Right", extended=("index",), pinch_index=0.10)
+    open_hand = make_hand("Right", extended=("index",), pinch_index=0.9)
+    hands = [open_hand] * 3 + [pinch] * 4 + [open_hand] * 5
+    actions = [e[0] for e in _practice(backend, hands)]
+    assert "left" in actions, actions
+    assert "drag_start" not in actions, actions
+
+
+def test_a_slow_pair_is_injected_as_a_real_double_click():
+    """Windows only pairs two clicks inside its own DoubleClickTime; a slower
+    pair has to be injected as a double or it stays two singles forever."""
+    from airpoint.system.windows_input import double_click_count
+
+    assert double_click_count(200.0, system_ms=500) == 1
+    assert double_click_count(700.0, system_ms=500) == 2
+    assert double_click_count(0.0) == 1
 
 
 def test_middle_pinch_is_a_right_click(backend):

@@ -8,6 +8,7 @@ the engine routes the returned events through safety and the action executor.
 from __future__ import annotations
 
 import logging
+from collections import deque
 from dataclasses import dataclass, field
 
 from airpoint.config import GestureSettings
@@ -103,6 +104,8 @@ class GestureRecognizer:
         self._hold_pos: tuple[float, float] | None = None
         self._hold_until = 0.0
         self._last_primary_at: float | None = None
+        # Recent thumb<->middle distances, for the closing-motion right click.
+        self._mid_hist: deque[tuple[float, float]] = deque(maxlen=48)
         self.configure(self.settings)
 
     # ------------------------------------------------------------------
@@ -165,7 +168,13 @@ class GestureRecognizer:
         # which is less than the drift of a hand holding a pinch, so every click
         # would still become a drag for existing installs.
         self.click.drag_min_distance = max(0.04, float(g.drag_min_distance))
-        self.click.min_press_ms = max(60.0, float(getattr(g, "click_min_press_ms", 90.0)))
+        # A quick tap is a click: the old 90 ms floor silently discarded every
+        # tap that was quicker than that, so bubbles never burst. The pinch
+        # detector already requires two confirming frames, so the press cannot be
+        # a single noisy frame.
+        if float(getattr(g, "click_min_press_ms", 90.0)) >= 85.0:
+            g.click_min_press_ms = 60.0
+        self.click.min_press_ms = max(55.0, float(getattr(g, "click_min_press_ms", 60.0)))
         self.click.confidence_min = conf
         for key in ("primary", "secondary"):
             self._swipe[key] = SwipeDetector(
@@ -293,8 +302,15 @@ class GestureRecognizer:
         # the palm centre here made the pointer jump down and sideways the moment
         # a pinch started, and the click was injected at that wrong point.
         pos = self._anchor(m, st)
+        motion = m.palm_center
         was_pressed = self.click.pressed
-        click_events = self.click.update(st.pinch_index, t_ms, pos, conf, hand)
+        click_events = self.click.update(st.pinch_index, t_ms, pos, conf, hand, motion=motion)
+        if self.click.dragging:
+            # Follow the palm from where the pointer was pinned, so the thing you
+            # grabbed stays under the cursor instead of jumping to the fingertip.
+            dragged = self.click.drag_position(motion)
+            if dragged is not None:
+                pos = dragged
         if self.click.pressed:
             self._pin_pos = self.click.press_pos if not self.click.dragging else pos
         elif was_pressed:
@@ -305,7 +321,19 @@ class GestureRecognizer:
         self._emit(click_events, "primary_pinch")
         events += click_events
 
-        right = self._channels["primary_middle_pinch"].update(st.pinch_middle, conf, t_ms)
+        # The closing test only counts while the index is still extended: a hand
+        # closing into a fist also brings the middle finger toward the thumb, and
+        # that must never right-click.
+        closing = (
+            m.fingers["index"].extended
+            and not st.fist
+            and not st.open_palm
+            and self._middle_closing(m.thumb_middle_ratio, t_ms)
+        )
+        middle = st.pinch_middle or closing
+        if middle:
+            out.pinch_middle_progress = max(out.pinch_middle_progress, 0.85)
+        right = self._channels["primary_middle_pinch"].update(middle, conf, t_ms)
         self._emit(right, "primary_middle_pinch")
         events += right
 
@@ -372,6 +400,28 @@ class GestureRecognizer:
         out.precision = self.precision
         return events
 
+    def _middle_closing(self, ratio: float, t_ms: float) -> bool:
+        """Right click from a thumb that closes on the middle finger.
+
+        A real pinch bottoms out near 0.30-0.45 palm units, but a slightly larger
+        hand or a thumb landing on the finger's pad can stop short of the static
+        threshold, and then the gesture was invisible. Requiring a *closing*
+        movement (0.10 within ~180 ms) lets that pinch register without loosening
+        the static band - a pointing hand's thumb is not moving, so it cannot
+        right-click by itself.
+        """
+        self._mid_hist.append((t_ms, ratio))
+        while self._mid_hist and t_ms - self._mid_hist[0][0] > 420.0:
+            self._mid_hist.popleft()
+        earlier = None
+        for ts, value in self._mid_hist:
+            if t_ms - ts >= 180.0:
+                earlier = value
+                break
+        if earlier is None:
+            return False
+        return (earlier - ratio) >= 0.10 and ratio <= 0.62
+
     def _lost_primary(self, t_ms: float, out: GestureOutput) -> list[GestureEvent]:
         """The primary hand was not detected in this frame.
 
@@ -415,6 +465,7 @@ class GestureRecognizer:
         self._pin_pos = None
         self._hold_pos = None
         self._hold_until = 0.0
+        self._mid_hist.clear()
 
     def _anchor(self, m: HandMetrics, st) -> tuple[float, float]:
         """Pick the point that drives the pointer.

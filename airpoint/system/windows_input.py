@@ -44,6 +44,31 @@ INPUT_KEYBOARD = 1
 WHEEL_DELTA = 120
 
 
+def system_double_click_ms() -> int:
+    """Windows' DoubleClickTime in milliseconds (500 ms is the default)."""
+    if not IS_WINDOWS:
+        return 500
+    try:
+        return int(ctypes.windll.user32.GetDoubleClickTime())
+    except Exception:  # noqa: BLE001 - never let a metrics read break a click
+        return 500
+
+
+def double_click_count(gap_ms: float, system_ms: int | None = None) -> int:
+    """How many clicks to inject for the second pinch of a double click.
+
+    Windows pairs two injected clicks by itself only when the second arrives
+    inside its own DoubleClickTime. A pair slower than that produced two singles
+    and never a double click, so in that case the pair is injected as a real
+    double. When Windows will pair them, a single is injected - a second double
+    there would make three clicks.
+    """
+    system = system_double_click_ms() if system_ms is None else int(system_ms)
+    if gap_ms <= 0.0:
+        return 1
+    return 2 if gap_ms >= system - 30 else 1
+
+
 class InputBackend(Protocol):
     """Everything the engine may do to the operating system."""
 

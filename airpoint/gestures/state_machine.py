@@ -165,6 +165,11 @@ class ClickIntent:
     A drag begins while the pinch is still held (after `drag_hold_ms` and
     `drag_min_distance`), which is what makes drag-and-drop feel native instead of
     requiring a second gesture.
+
+    The distance is measured on the **palm**, never on the fingertip that drives
+    the pointer. Closing a pinch moves the index tip by several percent on its
+    own, so measuring there turned every click that was held a moment into a drag
+    - and the drag then grabbed whatever window was under the pointer.
     """
 
     tap_max_ms: float = 320.0
@@ -184,28 +189,46 @@ class ClickIntent:
     confidence_min: float = 0.45
     _pressed_at: float | None = None
     _press_pos: tuple[float, float] | None = None
+    _press_motion: tuple[float, float] | None = None
     _dragging: bool = False
+    _drag_origin: tuple[float, float] | None = None
+    _drag_motion: tuple[float, float] | None = None
     _last_click_at: float = -1e9
     _click_count: int = 1
 
     def update(
-        self, pressed: bool, t_ms: float, pos: tuple[float, float], confidence: float, hand: str
+        self,
+        pressed: bool,
+        t_ms: float,
+        pos: tuple[float, float],
+        confidence: float,
+        hand: str,
+        motion: tuple[float, float] | None = None,
     ) -> list[GestureEvent]:
+        """`pos` aims the click; `motion` (the palm centre) decides a drag."""
         events: list[GestureEvent] = []
+        motion = motion if motion is not None else pos
         if pressed and self._pressed_at is None:
             if confidence < self.confidence_min:
                 # Shaky tracking: ignore the pose instead of acting on it.
                 return events
             self._pressed_at = t_ms
             self._press_pos = pos
+            self._press_motion = motion
             self._dragging = False
+            self._drag_origin = None
+            self._drag_motion = None
         elif pressed and self._pressed_at is not None and not self._dragging:
             if (
                 t_ms - self._pressed_at >= self.drag_hold_ms
-                and self._press_pos is not None
-                and _dist(pos, self._press_pos) >= self.drag_min_distance
+                and self._press_motion is not None
+                and _dist(motion, self._press_motion) >= self.drag_min_distance
             ):
                 self._dragging = True
+                # The drag starts *at the pixel the pointer is already on*, so the
+                # grabbed thing stays under the cursor and nothing jumps.
+                self._drag_origin = self._press_pos or pos
+                self._drag_motion = motion
                 events.append(GestureEvent("primary_drag", "start", hand, confidence, action="drag_start"))
         elif not pressed and self._pressed_at is not None:
             duration = t_ms - self._pressed_at
@@ -218,11 +241,13 @@ class ClickIntent:
                 # Anything that was held and not turned into a drag is a click,
                 # however long it was held. Requiring a release inside tap_max_ms
                 # silently discarded every deliberate, slow pinch.
-                if t_ms - self._last_click_at <= self.double_click_ms:
+                gap = t_ms - self._last_click_at
+                if gap <= self.double_click_ms:
                     self._last_click_at = -1e9
                     events.append(
                         GestureEvent("primary_pinch", "fire", hand, confidence,
-                                     action="double_click", detail={"count": 2})
+                                     action="double_click",
+                                     detail={"count": 2, "gap_ms": gap})
                     )
                 else:
                     self._last_click_at = t_ms
@@ -232,13 +257,28 @@ class ClickIntent:
                     )
             self._pressed_at = None
             self._press_pos = None
+            self._press_motion = None
             self._dragging = False
+            self._drag_origin = None
+            self._drag_motion = None
         return events
+
+    def drag_position(self, motion: tuple[float, float]) -> tuple[float, float] | None:
+        """Pointer position for an active drag: pinned point + how far the palm moved."""
+        if self._drag_origin is None or self._drag_motion is None:
+            return None
+        return (
+            self._drag_origin[0] + (motion[0] - self._drag_motion[0]),
+            self._drag_origin[1] + (motion[1] - self._drag_motion[1]),
+        )
 
     def reset(self) -> None:
         self._pressed_at = None
         self._press_pos = None
+        self._press_motion = None
         self._dragging = False
+        self._drag_origin = None
+        self._drag_motion = None
 
     @property
     def dragging(self) -> bool:

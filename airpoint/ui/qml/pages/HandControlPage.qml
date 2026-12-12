@@ -90,7 +90,7 @@ Flickable {
                 label: "Responsiveness (beta)"
                 description: "Higher follows fast movements with less lag."
                 from: 0; to: 0.25; stepSize: 0.005
-                value: page.cursor.beta || 0.045
+                value: page.cursor.beta ?? 0.085
                 onEdited: (v) => page.backend.setSetting("cursor", "beta", v)
             }
             SliderRow {

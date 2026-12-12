@@ -38,7 +38,7 @@ from airpoint.system.foreground_app import ForegroundDetector, resolve_profile
 from airpoint.system.hotkeys import EmergencyStop
 from airpoint.system.monitors import MonitorWatcher, enumerate_monitors
 from airpoint.system.window_manager import WindowManager
-from airpoint.system.windows_input import VK, create_backend
+from airpoint.system.windows_input import VK, create_backend, double_click_count
 from airpoint.tracking.backend import MediaPipeBackend, MediaPipeBackendConfig
 from airpoint.tracking.face_tracker import FaceTrackerConfig
 from airpoint.tracking.hand_tracker import HandTrackerConfig
@@ -404,8 +404,9 @@ class AirpointEngine:
         self._check_camera_quality(tf)
         self._frame_counter += 1
         now = tf.processed_at_ms
-        dt_s = 0.0 if not self._last_frame_at else max(1e-3, (now - self._last_frame_at) / 1000.0)
-        self._last_frame_at = now
+        sample_ms = tf.captured_at_ms or now
+        dt_s = max(0.0, (sample_ms - self._last_frame_at) / 1000.0) if self._last_frame_at else 0.0
+        self._last_frame_at = sample_ms
 
         result = tf.result
         result.aspect = self._aspect()
@@ -414,23 +415,25 @@ class AirpointEngine:
         head_valid = False
         head_norm: tuple[float, float] | None = None
         head_vel = (0.0, 0.0)
-        if result.face is not None:
-            pose = self.head_estimator.estimate(result.face)
-            if pose is not None:
-                dx, dy = self.head_estimator.relative(pose)
-                # Always expose the measured pose: calibration and the rehearsal
-                # need it even while head *control* is switched off. Only the
-                # pointer-moving part below is gated on the setting.
-                out.head_offset = (dx, dy)
-                if self.settings.head.enabled:
-                    head_valid = True
-                    if self.settings.head.drift_compensation:
-                        drifted = self.drift.update(dx, dy, self.head_estimator.neutral)
-                        self.head_estimator.neutral = drifted
-                    if self.settings.head.mode == "absolute":
-                        head_norm = self.head_control.absolute_target(dx, dy)
-                    else:
-                        head_vel = self.head_control.relative_velocity(dx, dy)
+        pose = self.head_estimator.estimate(result.face, dt_s)
+        if pose is not None:
+            dx, dy = self.head_estimator.relative(pose)
+            # Always expose the measured pose: calibration and the rehearsal
+            # need it even while head *control* is switched off. Only the
+            # pointer-moving part below is gated on the setting.
+            out.head_offset = (dx, dy)
+            if self.settings.head.enabled:
+                head_valid = True
+                if (self.settings.head.drift_compensation
+                        and abs(dx) <= self.head_control.yaw_range * self.head_control.dead_zone
+                        and abs(dy) <= self.head_control.pitch_range * self.head_control.dead_zone):
+                    drifted = self.drift.update(dx, dy, self.head_estimator.neutral, dt_s)
+                    self.head_estimator.neutral = drifted
+                if self.settings.head.mode == "absolute":
+                    head_norm = self.head_control.absolute_target(dx, dy)
+                else:
+                    head_vel = self.head_control.relative_velocity(dx, dy)
+
 
         if result.hands or result.face is not None:
             self._last_seen_at = now
@@ -443,11 +446,16 @@ class AirpointEngine:
             head_present=head_valid,
             physical=physical,
         )
+        if owner is not self._owner:
+            self.cursor.reset_motion()
+            self.dwell.reset()
+            self._dwell_progress = 0.0
+            self._owner = owner
         target = None
         if owner is CursorOwner.HAND and not out.cursor_locked:
             if out.cursor_pos is not None and out.cursor_move:
                 target = self.cursor.update(
-                    out.cursor_pos, now, move=True, precision=out.precision,
+                    out.cursor_pos, sample_ms, move=True, precision=out.precision,
                     owner=CursorOwner.HAND, monitor_index=self.settings.cursor.monitor_target,
                     # Never add lead to a pinned pointer, and freeze it outright:
                     # a press must not move the pointer even onto its own pin, or
@@ -458,33 +466,31 @@ class AirpointEngine:
         elif owner is CursorOwner.HEAD:
             if self.settings.head.mode == "absolute" and head_norm is not None:
                 target = self.cursor.update(
-                    head_norm, now, move=True, precision=out.precision,
+                    head_norm, sample_ms, move=True, precision=out.precision,
                     owner=CursorOwner.HEAD, monitor_index=self.settings.cursor.monitor_target,
                     screen_space=True,
                 )
-            elif head_vel != (0.0, 0.0):
+            elif head_valid and self.settings.head.mode == "relative":
                 target = self.cursor.update_velocity(
                     head_vel[0], head_vel[1], dt_s, out.precision,
                     owner=CursorOwner.HEAD, monitor_index=self.settings.cursor.monitor_target,
                 )
-            if target is not None and self.settings.head.dwell_enabled and self._input_enabled:
+            if target is not None and self.settings.head.dwell_enabled:
+                if dt_s > 0.2:
+                    self.dwell.reset()
                 fired = self.dwell.update(now, target.x, target.y)
                 self._dwell_progress = self.dwell.progress_at(now)
                 if fired:
-                    self.executor.click("left")
-                    self._note_gesture("head_dwell", now)
-                    self.bus.publish(Topics.GESTURE, GestureEvent("head_dwell", "fire", "", out.confidence))
-            elif target is None:
+                    event = GestureEvent("head_dwell", "fire", "", out.confidence, action="left_click")
+                    out.events.append(event)
+                    self.bus.publish(Topics.GESTURE, event)
+            else:
+                self.dwell.reset()
                 self._dwell_progress = 0.0
         elif owner is CursorOwner.PHYSICAL:
             if self._grabbing:
                 self.guard.mouse_up("left")
                 self._grabbing = False
-
-        if owner is not self._owner:
-            if owner in (CursorOwner.HAND, CursorOwner.HEAD):
-                self.cursor.smoother.reset()
-            self._owner = owner
 
         self._dispatch(out, now)
         self._last_target = target
@@ -555,8 +561,9 @@ class AirpointEngine:
 
     # ------------------------------------------------------------------
     def _dispatch(self, out: GestureOutput, now: float) -> None:
-        if now < self._input_arm_at:
-            # Settling after Enable input: let the recogniser stabilise first.
+        if not self._input_enabled or now < self._input_arm_at:
+            # Practice consumes the recognized events through the frame hook.
+            # Window commands also need this gate since they bypass InputGuard.
             return
         for event in out.events:
             self._handle_event(event, now)
@@ -593,10 +600,11 @@ class AirpointEngine:
             return
         if action in ("left_click", "right_click", "double_click"):
             button = {"left_click": "left", "right_click": "right", "double_click": "left"}[action]
-            # The first click of the pair was injected when it happened. Windows
-            # pairs two clicks inside its DoubleClickTime by itself, so this one
-            # is a single click: injecting a double here would give three clicks.
-            count = 1
+            # The first click of the pair was already injected when it happened.
+            # Windows pairs two clicks inside its own DoubleClickTime; a pair that
+            # was slower than that was arriving as two singles and a double click
+            # never happened, so then the pair is injected as a real double.
+            count = double_click_count(float(event.detail.get("gap_ms", 0.0)))
             if self.executor.click(button, count):
                 from airpoint.accessibility import audio
 

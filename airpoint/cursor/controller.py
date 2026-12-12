@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from airpoint.config import CursorSettings
 from airpoint.core.types import CursorOwner, CursorTarget, clamp
-from airpoint.cursor.screen_mapping import ScreenMapper, virtual_bounds
+from airpoint.cursor.screen_mapping import Bounds, ScreenMapper
 from airpoint.cursor.smoothing import CursorSmoother
 from airpoint.safety.input_guard import InputGuard
 
@@ -42,14 +42,12 @@ class CursorController:
             min_cutoff=self.settings.min_cutoff,
             beta=self.settings.beta,
             use_kalman=self.settings.use_kalman,
-            tremor=self.settings.tremor_reduction,
+            tremor=1080.0 * self.settings.tremor_reduction,
         )
         self.state = CursorState()
         self._prev_norm: tuple[float, float] | None = None
-        self._px_velocity = (0.0, 0.0)
         self._last_px: tuple[float, float] | None = None
         self._last_t: float | None = None
-        self._reanchor_frames = 0
 
     # ------------------------------------------------------------------
     def configure(self, settings: CursorSettings) -> None:
@@ -58,15 +56,18 @@ class CursorController:
             min_cutoff=settings.min_cutoff,
             beta=settings.beta,
             use_kalman=settings.use_kalman,
-            tremor=settings.tremor_reduction,
+            tremor=1080.0 * settings.tremor_reduction,
         )
-        self._reanchor_frames = 1
+        self.reset_motion()
 
     def reset(self) -> None:
-        self.smoother.reset()
         self.state = CursorState()
+        self.reset_motion()
+
+    def reset_motion(self) -> None:
+        """Discard sample history while preserving the displayed pointer."""
+        self.smoother.reset()
         self._prev_norm = None
-        self._px_velocity = (0.0, 0.0)
         self._last_px = None
         self._last_t = None
 
@@ -97,12 +98,18 @@ class CursorController:
         click is injected at the pixel the user saw.
         """
         if position is None or not move:
-            self._prev_norm = position
+            self.reset_motion()
             return None
 
+        if self._last_t is not None and (t_ms <= self._last_t or t_ms - self._last_t > 200):
+            self.reset_motion()
+
         if hold and self.state.initialized:
+            if self.settings.mode == "relative" and not screen_space:
+                self._prev_norm = None
+                self.smoother.reset()
+            self._last_px = None
             self._last_t = t_ms
-            self._px_velocity = (0.0, 0.0)
             return CursorTarget(
                 x=self.state.x,
                 y=self.state.y,
@@ -115,24 +122,16 @@ class CursorController:
         dt_s = 0.0 if self._last_t is None else max(1e-3, (t_ms - self._last_t) / 1000.0)
         self._last_t = t_ms
 
-        if s.mode == "relative":
-            target_px = self._relative(position, dt_s, precision)
+        b = self.mapper.bounds_for(monitor_index)
+        if s.mode == "relative" and not screen_space:
+            target_px = self._relative(position, dt_s, precision, b)
         else:
-            target_px = self._absolute(position, precision, monitor_index, screen_space)
+            target_px = self._absolute(position, precision, monitor_index, screen_space, dt_s, predict)
 
         if target_px is None:
             return None
 
         fx, fy = target_px
-        # Prediction: bounded lead based on recent velocity, never more than 40 ms
-        # and never more than a small fraction of the screen, so it cannot cause
-        # overshoot on deliberate stops.
-        if predict and s.prediction_ms > 0 and self._px_velocity != (0.0, 0.0):
-            lead = min(max(0.0, s.prediction_ms), 40.0) / 1000.0
-            bx = self.mapper.bounds_for(monitor_index)
-            fx += clamp(self._px_velocity[0] * lead, -bx.width * 0.04, bx.width * 0.04)
-            fy += clamp(self._px_velocity[1] * lead, -bx.height * 0.04, bx.height * 0.04)
-
         fx, fy = self.mapper.clamp_to_bounds(fx, fy, monitor_index)
         self.state.x, self.state.y = fx, fy
         self.state.initialized = True
@@ -143,7 +142,7 @@ class CursorController:
 
     # ------------------------------------------------------------------
     def _absolute(self, position: tuple[float, float], precision: bool, monitor_index: int | None,
-                  screen_space: bool = False):
+                  screen_space: bool, dt_s: float, predict: bool):
         s = self.settings
         if screen_space:
             px, py = self.mapper.map_screen(position[0], position[1], monitor_index)
@@ -160,50 +159,49 @@ class CursorController:
             px = cx + (px - cx) * f
             py = cy + (py - cy) * f
 
-        t = self._last_t / 1000.0
-        sx, sy = self.smoother.filter(px, py, t)
-
-        # On first acquisition or after a large jump, snap instead of gliding.
-        if not self.state.initialized:
-            self.state.x, self.state.y = sx, sy
-            self._last_px = (sx, sy)
-            return (sx, sy)
-        if self._last_px is not None:
-            jump = math.hypot(sx - self._last_px[0], sy - self._last_px[1])
-            if jump > b.width * 0.35:
-                self.smoother.reset()
-                sx, sy = px, py
-        if self._last_px is not None:
-            self._px_velocity = ((sx - self._last_px[0]) / 1.0, (sy - self._last_px[1]) / 1.0)
+        # Tune in reference-display units so camera noise has the same effect
+        # on an HD laptop and a 4K display, including monitors with offsets.
+        scale_x, scale_y = b.width / 1920.0, b.height / 1080.0
+        x, y = self.smoother.filter((px - b.left) / scale_x, (py - b.top) / scale_y,
+                                    self._last_t / 1000.0)
+        sx, sy = b.left + x * scale_x, b.top + y * scale_y
+        fx, fy = sx, sy
+        if self._last_px is not None and dt_s > 0 and predict and s.prediction_ms > 0:
+            lead = clamp(s.prediction_ms, 0.0, 40.0) / (1000.0 * dt_s)
+            # Lead toward the current observation, never past it on a stop.
+            fx += clamp((sx - self._last_px[0]) * lead, min(0.0, px - sx), max(0.0, px - sx))
+            fy += clamp((sy - self._last_px[1]) * lead, min(0.0, py - sy), max(0.0, py - sy))
         self._last_px = (sx, sy)
-        return (sx, sy)
+        return fx, fy
 
-    def _relative(self, position: tuple[float, float], dt_s: float, precision: bool):
+    def _relative(self, position: tuple[float, float], dt_s: float, precision: bool, b: Bounds):
         s = self.settings
-        b = self.mapper.bounds_for(None)
-        if self._prev_norm is None:
-            self._prev_norm = position
-            return None
-        dx = position[0] - self._prev_norm[0]
-        dy = position[1] - self._prev_norm[1]
+        previous = self._prev_norm
         self._prev_norm = position
-
-        # Ignore single-frame teleports (hand reacquisition) rather than flinging
-        # the pointer across the screen.
-        if abs(dx) > 0.22 or abs(dy) > 0.22:
+        if previous is not None and max(abs(position[i] - previous[i]) for i in (0, 1)) > 0.22:
+            self.smoother.reset()
+            self._last_px = None
+        x, y = self.smoother.filter(position[0] * 1920.0, position[1] * 1080.0,
+                                    self._last_t / 1000.0)
+        last = self._last_px
+        self._last_px = (x, y)
+        if last is None:
             return None
+        dx, dy = (x - last[0]) / 1920.0, (y - last[1]) / 1080.0
 
         speed = math.hypot(dx, dy) / dt_s if dt_s > 0 else 0.0
         gain = 1.0 + max(0.0, s.acceleration) * min(1.0, speed / 1.2)
-        scale = b.width / 0.55 * 0.55 * s.sensitivity
+        scale = b.width * s.sensitivity
         if precision:
             scale *= clamp(s.precision_factor, 0.05, 1.0)
 
         step_x = dx * scale * gain
         step_y = dy * scale * gain
-        max_step = max(6.0, min(b.width, b.height) * 0.08)
-        step_x = clamp(step_x, -max_step, max_step)
-        step_y = clamp(step_y, -max_step, max_step)
+        distance = math.hypot(step_x, step_y)
+        max_step = max(0.0, s.max_speed) * dt_s
+        if distance > max_step:
+            step_x *= max_step / distance
+            step_y *= max_step / distance
 
         cx = self.state.x if self.state.initialized else b.left + b.width / 2
         cy = self.state.y if self.state.initialized else b.top + b.height / 2
@@ -247,7 +245,7 @@ class CursorController:
     def apply_screen_change(self, mapper: ScreenMapper) -> None:
         """Display configuration changed: remap without teleporting the pointer."""
         self.mapper = mapper
-        self.smoother.reset()
+        self.reset_motion()
         b = mapper.bounds_for(self.settings.monitor_target)
         if self.state.initialized:
             self.state.x = clamp(self.state.x, b.left, b.right - 1.0)

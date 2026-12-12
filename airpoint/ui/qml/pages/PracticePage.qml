@@ -2,6 +2,7 @@ import QtQuick
 import Airpoint 1.0
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Window
 import "../components"
 
 /*
@@ -29,6 +30,47 @@ Flickable {
         { "x": 0.63, "y": 0.12, "label": "D" },
         { "x": 0.80, "y": 0.19, "label": "E" }
     ]
+
+    // The bubbles grow with the pad so a full-screen pad is easier to hit. The
+    // hit test below uses this same radius, so what you see is what you hit.
+    readonly property real bubbleRadius:
+        Math.max(30, Math.min(64, Math.min(pad.width, pad.height) * 0.05))
+
+    // ------------------------- full screen -------------------------
+    readonly property var appWindow: Window.window
+    readonly property bool fullscreen:
+        page.appWindow ? page.appWindow.visibility === Window.FullScreen : false
+    // The page stays loaded when you navigate away, so leaving practice has to
+    // hand the desktop back instead of staying full screen behind another page.
+    readonly property bool pageActive: page.parent ? page.parent.visible : true
+    onPageActiveChanged: if (!page.pageActive && page.fullscreen) page.setFullscreen(false)
+
+    property var windowGeometry: null
+
+    function setFullscreen(on) {
+        var win = page.appWindow
+        if (!win) return
+        if (on) {
+            page.windowGeometry = {
+                "x": win.x, "y": win.y, "width": win.width, "height": win.height
+            }
+            win.visibility = Window.FullScreen
+        } else {
+            win.visibility = Window.Windowed
+            // Restore the size and position the window had before the pad took
+            // over the screen, never a maximised copy of the desktop.
+            if (page.windowGeometry) {
+                win.x = page.windowGeometry.x
+                win.y = page.windowGeometry.y
+                win.width = page.windowGeometry.width
+                win.height = page.windowGeometry.height
+            }
+        }
+    }
+
+    function toggleFullscreen() {
+        page.setFullscreen(!page.fullscreen)
+    }
 
     property var targetHits: [0, 0, 0, 0, 0]
     property int leftClicks: 0
@@ -70,6 +112,14 @@ Flickable {
         page.dragNy = 0.52
         page.contextVisible = false
         page.lastAction = ""
+        page.respawnBubbles()
+    }
+
+    function respawnBubbles() {
+        for (var i = 0; i < page.targets.length; i++) {
+            var item = targetRepeater.itemAt(i)
+            if (item && item.popped) item.respawn()
+        }
     }
 
     function inRect(item, px, py) {
@@ -83,7 +133,8 @@ Flickable {
             var cy = pad.height * page.targets[i].y
             var dx = px - cx
             var dy = py - cy
-            if (Math.sqrt(dx * dx + dy * dy) <= 34) return "target" + i
+            var bubble = targetRepeater.itemAt(i)
+            if (bubble && !bubble.popped && Math.hypot(dx, dy) <= page.bubbleRadius) return "target" + i
         }
         if (page.inRect(doubleTile, px, py)) return "double"
         if (page.inRect(rightTile, px, py)) return "right"
@@ -98,6 +149,9 @@ Flickable {
         var hits = page.targetHits.slice()
         hits[index] += 1
         page.targetHits = hits
+        // Pop the bubble you actually hit; the delegate respawns it by itself.
+        var bubble = targetRepeater.itemAt(index)
+        if (bubble && bubble.pop) bubble.pop()
         return true
     }
 
@@ -148,7 +202,10 @@ Flickable {
         } else if (action === "scroll") {
             page.scrollEvents += 1
             if (value === 0) return
-            var step = Math.max(24, Math.abs(value) * 56) * (value > 0 ? 1 : -1)
+            // Windows scrolls three lines per wheel notch; the rows here are 28 px
+            // (24 + 4 spacing), so one notch should move three rows for the list
+            // to feel like the real thing.
+            var step = Math.max(28, Math.abs(value) * 84) * (value > 0 ? 1 : -1)
             listFlick.contentY = Math.max(0,
                 Math.min(listFlick.contentHeight - listFlick.height,
                          listFlick.contentY - step))
@@ -185,6 +242,12 @@ Flickable {
         interval: 2200
         onTriggered: page.contextVisible = false
     }
+    // Escape is the one gesture everyone expects to give the desktop back.
+    Shortcut {
+        sequence: "Esc"
+        enabled: page.fullscreen
+        onActivated: page.setFullscreen(false)
+    }
 
     Connections {
         target: page.backend
@@ -213,6 +276,10 @@ Flickable {
                 onClicked: page.running ? page.backend.stopPractice() : page.backend.startPractice()
             }
             ActionButton {
+                label: page.fullscreen ? "Exit full screen" : "Full screen"
+                onClicked: page.toggleFullscreen()
+            }
+            ActionButton {
                 label: "Reset scores"
                 onClicked: {
                     page.backend.resetPractice()
@@ -223,7 +290,11 @@ Flickable {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 470
+            // Full screen exists so the pad can use the whole display instead of
+            // a 470 px strip. The header and the gap above it are subtracted so
+            // the pad fits without scrolling; the live panels stay beside it.
+            Layout.preferredHeight: page.fullscreen
+                ? Math.max(470, page.height - Theme.gap - 66) : 470
             spacing: Theme.gap
 
             // ------------------------- practice pad -------------------------
@@ -275,41 +346,98 @@ Flickable {
                     font.pixelSize: Theme.fontSm
                 }
 
-                // ---- round click targets ---------------------------------
+                // ---- bursting bubbles ------------------------------------
+                // A bubble pops the moment a real click reaches it and comes back
+                // shortly after, so a practice run never runs out of targets.
                 Repeater {
+                    id: targetRepeater
                     model: page.targets.length
                     delegate: Item {
+                        id: bubbleItem
                         required property int index
                         readonly property var target: page.targets[index]
                         readonly property int hits: page.targetHits[index]
-                        x: pad.width * target.x - 30
-                        y: pad.height * target.y - 30
-                        width: 60
-                        height: 60
+                        property bool popped: false
+
+                        // Centre the item on the target: the hit test uses the same
+                        // centre, so the bubble is exactly where you must pinch.
+                        x: pad.width * target.x - page.bubbleRadius
+                        y: pad.height * target.y - page.bubbleRadius
+                        width: page.bubbleRadius * 2
+                        height: page.bubbleRadius * 2
+
+                        function pop() {
+                            if (popped) return
+                            popped = true
+                            popAnim.restart()
+                            respawnTimer.restart()
+                        }
+
+                        function respawn() {
+                            popped = false
+                            respawnTimer.stop()
+                            bubble.scale = 0.35
+                            bubble.opacity = 0
+                            growAnim.restart()
+                            fadeInAnim.restart()
+                        }
 
                         Rectangle {
+                            id: bubble
                             anchors.fill: parent
                             radius: width / 2
-                            color: parent.hits > 0
+                            color: bubbleItem.hits > 0
                                 ? Qt.rgba(0.21, 0.78, 0.53, 0.22)
                                 : Qt.rgba(0.18, 0.48, 1.0, 0.10)
                             border.width: 2
-                            border.color: parent.hits > 0 ? Theme.good : Theme.accent
-                        }
-                        Text {
-                            anchors.centerIn: parent
-                            text: parent.target.label
-                            color: parent.hits > 0 ? Theme.good : Theme.text
-                            font.pixelSize: Theme.fontMd
-                            font.weight: Font.DemiBold
+                            border.color: bubbleItem.hits > 0 ? Theme.good : Theme.accent
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: bubbleItem.target.label
+                                color: bubbleItem.hits > 0 ? Theme.good : Theme.text
+                                font.pixelSize: Math.max(Theme.fontMd, page.bubbleRadius * 0.55)
+                                font.weight: Font.DemiBold
+                            }
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.bottom
                             anchors.topMargin: 2
-                            text: parent.hits > 0 ? parent.hits : ""
+                            text: bubbleItem.hits > 0 ? bubbleItem.hits : ""
                             color: Theme.muted
                             font.pixelSize: 10
+                        }
+
+                        SequentialAnimation {
+                            id: popAnim
+                            NumberAnimation {
+                                target: bubble; property: "scale"
+                                from: 1.0; to: 1.55
+                                duration: 150; easing.type: Easing.OutQuad
+                            }
+                            NumberAnimation {
+                                target: bubble; property: "opacity"
+                                from: 1.0; to: 0.0
+                                duration: 110
+                            }
+                        }
+                        NumberAnimation {
+                            id: growAnim
+                            target: bubble; property: "scale"
+                            from: 0.35; to: 1.0
+                            duration: 220; easing.type: Easing.OutBack
+                        }
+                        NumberAnimation {
+                            id: fadeInAnim
+                            target: bubble; property: "opacity"
+                            from: 0.0; to: 1.0
+                            duration: 140
+                        }
+                        Timer {
+                            id: respawnTimer
+                            interval: 520
+                            onTriggered: bubbleItem.respawn()
                         }
                     }
                 }
@@ -560,8 +688,8 @@ Flickable {
                     visible: page.running && page.practice.has_cursor === true
                     width: 26
                     height: 26
-                    x: Math.max(0, Math.min(pad.width - width, pad.width * (page.practice.x || 0) - width / 2))
-                    y: Math.max(0, Math.min(pad.height - height, pad.height * (page.practice.y || 0) - height / 2))
+                    x: pad.width * (page.practice.x || 0) - width / 2
+                    y: pad.height * (page.practice.y || 0) - height / 2
 
                     Rectangle {
                         anchors.centerIn: parent
@@ -625,8 +753,9 @@ Flickable {
                         width: parent.width - 20
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
-                        visible: page.running && page.practice.camera_ok !== true
-                        text: "Camera is not running: "
+                        visible: page.running && (page.practice.camera_ok !== true || page.practice.camera_blank === true)
+                        text: page.practice.camera_blank ? "The camera image is blank. Check the privacy shutter and lighting."
+                            : "Camera is not running: "
                             + (page.practice.error || "waiting for the first frame...")
                         color: Theme.warn
                         font.pixelSize: Theme.fontXs

@@ -10,7 +10,7 @@ not eye tracking.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from airpoint.core.types import FaceObservation, Landmark, clamp
 
@@ -104,7 +104,7 @@ class HeadPoseEstimator:
         self.neutral = (0.0, 0.0, 0.0)
         self._smoothed: tuple[float, float, float] | None = None
 
-    def estimate(self, face: FaceObservation | None) -> HeadPose | None:
+    def estimate(self, face: FaceObservation | None, dt_s: float = 1 / 30) -> HeadPose | None:
         if face is None:
             self._smoothed = None
             return None
@@ -119,7 +119,7 @@ class HeadPoseEstimator:
         if self._smoothed is None:
             self._smoothed = (yaw, pitch, roll)
         else:
-            a = 1.0 - self.smoothing
+            a = 1.0 - self.smoothing ** (30.0 * clamp(dt_s, 0.0, 0.2))
             sx, sp, sr = self._smoothed
             yaw = sx + a * (yaw - sx)
             pitch = sp + a * (pitch - sp)
@@ -246,18 +246,10 @@ class DriftCompensator:
 
     rate: float = 0.002
     max_offset: float = 3.0
-    _accum: tuple[float, float] = (0.0, 0.0)
 
-    def update(self, dx: float, dy: float, neutral: tuple[float, float, float]) -> tuple[float, float, float]:
-        if abs(dx) < self.max_offset and abs(dy) < self.max_offset:
-            ax, ay = self._accum
-            ax = max(-self.max_offset, min(self.max_offset, ax + dx * self.rate))
-            ay = max(-self.max_offset, min(self.max_offset, ay + dy * self.rate))
-            self._accum = (ax, ay)
-        else:
-            self._accum = (0.0, 0.0)
-        ax, ay = self._accum
-        return (neutral[0] + ax, neutral[1] + ay, neutral[2])
-
-    def reset(self) -> None:
-        self._accum = (0.0, 0.0)
+    def update(self, dx: float, dy: float, neutral: tuple[float, float, float],
+               dt_s: float = 1 / 30) -> tuple[float, float, float]:
+        if abs(dx) >= self.max_offset or abs(dy) >= self.max_offset:
+            return neutral
+        weight = 1.0 - (1.0 - self.rate) ** (30.0 * clamp(dt_s, 0.0, 0.2))
+        return (neutral[0] + dx * weight, neutral[1] + dy * weight, neutral[2])

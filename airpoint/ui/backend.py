@@ -265,7 +265,8 @@ class Backend(QObject):
     calibrationState = Property("QVariantMap", _get_calibration, notify=calibrationChanged)
 
     def _get_practice(self) -> dict:
-        return self._practice_state
+        with self._practice_lock:
+            return dict(self._practice_state)
 
     practiceState = Property("QVariantMap", _get_practice, notify=practiceChanged)
 
@@ -670,8 +671,8 @@ class Backend(QObject):
                 # one. One frame of lag is enough to miss a target at the edge.
                 if cursor.initialized:
                     state["has_cursor"] = True
-                    state["x"] = round((cursor.x - b.left) / max(1, b.width), 4)
-                    state["y"] = round((cursor.y - b.top) / max(1, b.height), 4)
+                    state["x"] = (cursor.x - b.left) / max(1, b.width - 1)
+                    state["y"] = (cursor.y - b.top) / max(1, b.height - 1)
                 x = float(state.get("x", 0.5))
                 y = float(state.get("y", 0.5))
 
@@ -735,15 +736,16 @@ class Backend(QObject):
             return
         snap = self._snapshot
         with self._practice_lock:
-            live = dict(self._practice_state)
+            self._practice_state.update(
+                fps=snap.get("fps", 0.0),
+                state=snap.get("state", ""),
+                input_disabled=not bool(snap.get("input_enabled")),
+                camera_ok=bool(snap.get("camera_ok")),
+                camera_blank=bool(snap.get("camera_blank")),
+                error=str(snap.get("error", "")),
+            )
             events = self._practice_events
             self._practice_events = []
-            self._practice_state = live
-        live["fps"] = snap.get("fps", 0.0)
-        live["state"] = snap.get("state", "")
-        live["input_disabled"] = not bool(snap.get("input_enabled"))
-        live["camera_ok"] = bool(snap.get("camera_ok"))
-        live["error"] = str(snap.get("error", ""))
         self.practiceChanged.emit()
         for action, x, y, value in events:
             self.practiceEvent.emit(action, x, y, value)

@@ -75,7 +75,7 @@ class CursorSettings(_Serialisable):
     mode: str = "absolute"              # absolute | relative
     sensitivity: float = 1.0
     min_cutoff: float = 1.1             # One Euro baseline (Hz)
-    beta: float = 0.045                 # One Euro speed coefficient
+    beta: float = 0.085                 # One Euro speed coefficient
     use_kalman: bool = False
     tremor_reduction: float = 0.0       # 0..0.01 normalized jitter gate
     acceleration: float = 0.35
@@ -119,9 +119,10 @@ class GestureSettings(_Serialisable):
     pinch_open: float = 0.48
     middle_pinch_close: float = 0.45
     middle_pinch_open: float = 0.65
-    click_min_press_ms: float = 90.0     # shorter presses are noise, never clicks
+    click_min_press_ms: float = 60.0     # shorter presses are noise, never clicks
     drag_hold_ms: float = 300.0
-    drag_min_distance: float = 0.05
+    # Palm travel needed (normalized) before a held pinch becomes a drag.
+    drag_min_distance: float = 0.04
     # Release-to-release. Windows only pairs two injected clicks into a double
     # click inside its own DoubleClickTime (500 ms by default), so going far
     # above that would report a double the system does not perform.
